@@ -2,7 +2,7 @@
 
 One installable app for running your life. Each tool is a small app inside Life Bot, opened from the side menu. Everything works offline, and your data stays on your phone.
 
-**Live app:** https://ashutosh-golwalkar.github.io/life-bot/
+**Live app:** https://ashutosh-golwalkar.github.io/life-bot/ · **Roadmap:** [ROADMAP.md](ROADMAP.md)
 
 ## Apps
 | App | What it does |
