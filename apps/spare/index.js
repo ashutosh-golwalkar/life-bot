@@ -37,6 +37,20 @@ const sum = a => a.reduce((s, x) => s + (+x.amt || 0), 0);
 const fixedFor = k => (k < curYM() && S.months[k]?.fixed) || S.fixed;
 const expFor = k => S.exp.filter(e => e.date.startsWith(k));
 const catName = id => (S.cats.find(c => c.id === id) || { name: 'Other' }).name;
+
+// Due dates: a fixed expense can have an optional day of the month (1–31) it's due on.
+// Months with fewer days use their last day.
+const ord = n => n + ([11, 12, 13].includes(n % 100) ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+function nextDue(f) {
+  if (!f.due) return null;
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  const at = (y, m) => new Date(y, m, Math.min(f.due, new Date(y, m + 1, 0).getDate()));
+  let d = at(t.getFullYear(), t.getMonth());
+  if (d < t) d = at(t.getFullYear(), t.getMonth() + 1);
+  return { d, days: Math.round((d - t) / 864e5) };
+}
+const whenText = n => n.days === 0 ? 'today' : n.days === 1 ? 'tomorrow' : n.d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ' · in ' + n.days + ' days';
+const upcoming = () => S.fixed.map(f => ({ f, n: nextDue(f) })).filter(x => x.n).sort((a, b) => a.n.days - b.n.days);
 function stats(k) { const income = S.months[k]?.income || 0, fixed = sum(fixedFor(k)), spent = sum(expFor(k)); return { income, fixed, spent, spare: income - fixed, saved: income - fixed - spent }; }
 function months() { const cm = curYM(), ks = Object.keys(S.months).filter(k => k <= cm && (S.months[k].income || expFor(k).length)); if (!ks.includes(cm)) ks.push(cm); return ks.sort().slice(-12); }
 
@@ -104,11 +118,21 @@ function vMonth() {
 }
 
 function vFixed() {
-  const past = ym < curYM(), list = fixedFor(ym);
+  const past = ym < curYM(), list = fixedFor(ym), up = past ? [] : upcoming();
+  const order = past ? [...list].sort((a, b) => b.amt - a.amt)
+    : [...up.map(x => x.f), ...list.filter(f => !f.due).sort((a, b) => b.amt - a.amt)];
+  const sub = f => {
+    if (!f.due) return esc(f.type);
+    if (past) return esc(f.type) + ' · due ' + ord(f.due);
+    const n = nextDue(f);
+    return esc(f.type) + ' · <span class="' + (n.days <= 3 ? 'sp-soon' : '') + '">Due ' + esc(whenText(n)) + '</span>';
+  };
+  const next = up[0];
   return `<div class="sp-strip">${mnav()}</div>
     <div class="sec"><h2>Fixed every month</h2><p class="sub">${past ? 'What was committed in ' + esc(ymLabel(ym)) : 'EMIs, loans, rent and other costs that repeat every month'}</p></div>
     <div class="rows"><div class="row tot"><span>Total fixed</span><span class="num">${money(sum(list))}</span></div></div>
-    <div class="list">${list.length ? [...list].sort((a, b) => b.amt - a.amt).map(f => `<button class="item" ${past ? 'disabled' : `data-fx="${esc(f.id)}"`}><span class="dot">${initials(f.type)}</span><span class="t"><b>${esc(f.name)}</b><small>${esc(f.type)}</small></span><span class="a num">${money(f.amt)}</span></button>`).join('') : '<div class="empty" style="margin:8px 0">No fixed expenses yet.<br>Add your EMIs, rent, loans and bills.</div>'}</div>
+    ${next ? `<div class="banner sp-next"><span>Next due <b>${next.n.days < 2 ? esc(whenText(next.n)) : 'on ' + esc(next.n.d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }))}</b></span><span>${esc(next.f.name)} · <b class="num">${money(next.f.amt)}</b></span></div>` : ''}
+    <div class="list">${list.length ? order.map(f => `<button class="item" ${past ? 'disabled' : `data-fx="${esc(f.id)}"`}><span class="dot">${f.due ? '<span class="sp-dd">' + f.due + '</span>' : initials(f.type)}</span><span class="t"><b>${esc(f.name)}</b><small>${sub(f)}</small></span><span class="a num">${money(f.amt)}</span></button>`).join('') : '<div class="empty" style="margin:8px 0">No fixed expenses yet.<br>Add your EMIs, rent, loans and bills.</div>'}</div>
     <p class="note">${past ? 'Past months keep the fixed list they had, so your savings history stays accurate. Switch to the current month to make changes.' : 'Changes apply to this month and every month after. Past months keep what they had.'}</p>
     ${past ? '' : '<div class="pad"><button class="btn wide" data-do="newFixed">Add a fixed expense</button></div>'}`;
 }
@@ -166,13 +190,18 @@ addEventListener('resize', () => { if (lastView === 'insights') drawChart(); });
 function fixedSheet(f) {
   ctx.sheet.open(`<h3>${f ? 'Edit fixed expense' : 'New fixed expense'}</h3><form id="fxF"><label class="lbl" for="fN">Name</label><input class="fld" id="fN" maxlength="40" placeholder="e.g. Home loan EMI" value="${esc(f?.name)}">
     <div class="two"><div><label class="lbl" for="fA">Amount a month</label><input class="fld" id="fA" inputmode="decimal" placeholder="₹" value="${f ? f.amt : ''}"></div><div><label class="lbl" for="fT">Type</label><select class="fld" id="fT">${FTYPES.map(t => `<option${f?.type === t ? ' selected' : ''}>${t}</option>`).join('')}</select></div></div>
+    <label class="lbl" for="fD">Due date each month (optional)</label>
+    <select class="fld" id="fD"><option value="">No due date</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}"${f?.due === i + 1 ? ' selected' : ''}>${ord(i + 1)} of every month</option>`).join('')}</select>
+    <p class="note" style="margin:6px 0 0">In shorter months, a 29th–31st due date falls on the last day.</p>
     <div class="acts">${f ? '<button type="button" class="btn danger" id="fDel">Delete</button>' : '<button type="button" class="btn ghost" data-close>Cancel</button>'}<button class="btn">Save</button></div></form>`, p => {
     p.querySelector('#fxF').onsubmit = e => {
       e.preventDefault();
-      const name = p.querySelector('#fN').value.trim(), amt = num(p.querySelector('#fA').value), type = p.querySelector('#fT').value;
+      const name = p.querySelector('#fN').value.trim(), amt = num(p.querySelector('#fA').value), type = p.querySelector('#fT').value, due = +p.querySelector('#fD').value || 0;
       if (!name || !amt) { p.querySelector(name ? '#fA' : '#fN').focus(); return; }
       const b = snap(); freezePast(); delete S.fresh;
-      if (f) Object.assign(S.fixed.find(x => x.id === f.id), { name, amt, type }); else S.fixed.push({ id: uid(), name, amt, type });
+      const item = f ? Object.assign(S.fixed.find(x => x.id === f.id), { name, amt, type }) : { id: uid(), name, amt, type };
+      if (due) item.due = due; else delete item.due;
+      if (!f) S.fixed.push(item);
       ctx.sheet.close(); commit(f ? 'Updated' : 'Fixed expense added', b);
     };
     if (f) p.querySelector('#fDel').onclick = () => { const b = snap(); freezePast(); S.fixed = S.fixed.filter(x => x.id !== f.id); ctx.sheet.close(); commit('Removed ' + f.name, b); };
@@ -286,10 +315,12 @@ export default {
   summary() {
     const k = curYM(), s = stats(k), dl = daysIn(k) - +today().slice(8) + 1;
     const quick = [{ label: '+ Add expense', href: '#/spare/add' }, { label: 'Insights', href: '#/spare/insights' }];
-    if (!s.income) return { label: ymLabel(k, 1), value: s.spent ? money(s.spent) + ' spent' : 'Set up your month', sub: S.fixed.length ? 'Add this month’s income to see what’s spare' : 'Add fixed costs and income to begin', quick };
+    const nx = upcoming()[0];
+    const note = nx && nx.n.days <= 7 ? 'Next due ' + whenText(nx.n).split(' · ')[0] + ': ' + nx.f.name + ' · ' + money(nx.f.amt) : '';
+    if (!s.income) return { label: ymLabel(k, 1), value: s.spent ? money(s.spent) + ' spent' : 'Set up your month', sub: S.fixed.length ? 'Add this month’s income to see what’s spare' : 'Add fixed costs and income to begin', note, quick };
     return { label: 'Left to spend in ' + ymLabel(k, 1), value: money(s.saved), over: s.saved < 0,
       sub: s.saved > 0 ? money(s.saved / dl) + ' a day for ' + dl + ' days · ' + money(s.spent) + ' spent' : 'Over by ' + money(-s.saved),
-      meter: s.spare > 0 ? s.spent / s.spare * 100 : 100, quick };
+      meter: s.spare > 0 ? s.spent / s.spare * 100 : 100, note, quick };
   },
 
   importLegacy(obj) {

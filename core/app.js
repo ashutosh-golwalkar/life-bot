@@ -3,7 +3,7 @@ import apps from '../apps/registry.js';
 import { openStore, scoped, dumpAll, replaceAll, storeMode, isPersisted } from './store.js';
 import { $, esc, toast, sheet, today } from './ui.js';
 
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const main = $('#main'), tabsEl = $('#tabs'), drawer = $('#drawer');
 const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -95,6 +95,7 @@ function renderHome() {
       <div class="hd"><span class="ico">${a.icon}</span><span>${esc(a.name)}</span><span>${esc(s.label || a.desc)}</span></div>
       ${s.value ? `<div class="v num${s.over ? ' neg' : ''}">${esc(s.value)}</div>` : ''}
       ${s.sub ? `<div class="s">${esc(s.sub)}</div>` : ''}
+      ${s.note ? `<div class="due">${esc(s.note)}</div>` : ''}
       ${s.meter != null ? `<div class="meter${s.over ? ' over' : ''}"><i style="width:${Math.max(0, Math.min(100, s.meter))}%"></i></div>` : ''}
       ${s.quick?.length ? `<div class="quick">${s.quick.map(q => `<span data-href="${esc(q.href)}">${esc(q.label)}</span>`).join('')}</div>` : ''}
     </a>`;

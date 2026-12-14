@@ -16,6 +16,9 @@
 .sp-money{display:flex;align-items:center;border-bottom:2px solid var(--teal);padding:4px 2px}
 .sp-money span{color:var(--mute)}
 .sp-money input{border:0;background:transparent;width:120px;text-align:right;font-size:20px;font-weight:600;outline:0;padding:4px}
+.sp-soon{color:var(--teal);font-weight:600}
+.sp-dd{font-size:15px}
+.sp-next{justify-content:space-between}
 .sp-day{font-size:13px;color:var(--mute);padding:16px 0 2px;display:flex;justify-content:space-between}
 .sp-form{margin:16px;padding:16px;border-radius:16px;background:var(--card)}
 .sp-amt{display:flex;align-items:baseline;justify-content:center;gap:4px;padding:8px 0 16px}

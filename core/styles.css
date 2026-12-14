@@ -106,6 +106,7 @@ textarea.fld{min-height:90px;font-size:13px;font-family:ui-monospace,monospace}
 .acard .hd span:last-child{margin-left:auto;color:var(--mute);font-weight:400;font-size:14px}
 .acard .v{font-family:var(--serif);font-size:clamp(30px,9vw,40px);margin:12px 0 2px;line-height:1.1}
 .acard .s{color:var(--mute);font-size:14px}
+.acard .due{margin-top:10px;font-size:14px;font-weight:600;color:var(--teal)}
 .acard .meter{height:8px;border-radius:4px;background:var(--card);overflow:hidden;margin-top:12px}
 .acard .meter i{display:block;height:100%;background:var(--teal);border-radius:4px}
 .acard .meter.over i{background:var(--red)}

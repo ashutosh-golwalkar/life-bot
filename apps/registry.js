@@ -7,7 +7,7 @@
 //   init(ctx)   load data; ctx = { store, toast, sheet, go, refresh, route }
 //   render(view, el, ctx)   draw a view into el (event handlers go on el.onclick / el.onsubmit / el.onchange)
 //   actions?(view)          header buttons: [{ id, label, icon, onClick }]
-//   summary?()              home card: { value, label, sub, meter?, over?, quick?: [{ label, href }] }
+//   summary?()              home card: { value, label, sub, note?, meter?, over?, quick?: [{ label, href }] }
 //   importLegacy?(obj)      return true if it recognised and imported a backup from an older standalone app
 import spare from './spare/index.js';
 
