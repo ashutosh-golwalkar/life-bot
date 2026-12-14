@@ -4,7 +4,7 @@ import { openStore, scoped, dumpAll, replaceAll, storeMode, isPersisted } from '
 import { $, esc, toast, sheet, today, initials } from './ui.js';
 import * as cloud from './cloud.js';
 
-const VERSION = '2.2.1';
+const VERSION = '2.3.0';
 const main = $('#main'), tabsEl = $('#tabs'), drawer = $('#drawer');
 const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -146,6 +146,8 @@ function sharingHTML() {
       <input class="fld" readonly id="cLink" value="${esc(cloud.inviteLink())}">
       <div class="acts" style="margin-top:10px"><button class="btn" id="cShare">Share link</button><button class="btn ghost" id="cCopy">Copy</button></div>
       ${owner ? '<button class="lnk" id="cNew">Make a new link (the old one stops working)</button>' : ''}</div>
+    <div class="set"><h3>Default for new items</h3><p>Pre-selected when you add an expense, money in or fixed expense. You can still change it each time.</p>
+      <div class="chips"><button class="chip" data-sdef="private" aria-pressed="${cloud.shareDefault() === 'private'}">Only me</button><button class="chip" data-sdef="shared" aria-pressed="${cloud.shareDefault() === 'shared'}">Shared with ${esc(t.name)}</button></div></div>
     <div class="set"><h3>Apps shared with this team</h3><p>${owner ? 'Choose which apps can share items with the team.' : 'Only the team owner can change this.'}</p>
       <div class="chips">${shareable.map(a => `<button class="chip" data-scope="${esc(a.id)}" aria-pressed="${(t.scope || []).includes(a.id)}" ${owner ? '' : 'disabled'}>${esc(a.name)}</button>`).join('')}</div></div>
     ${c.myTeams.filter(x => x.id !== t.id).length ? `<div class="set"><h3>Your other teams</h3><p>Only one team is active at a time. Open another to switch, or delete ones you don’t need.</p>${c.myTeams.filter(x => x.id !== t.id).map(x => teamRow(x, true)).join('')}</div>` : ''}
@@ -187,6 +189,7 @@ async function renderSettings() {
     if (id === 'cRename') sheet.open(`<h3>Rename team</h3><form id="rnF"><input class="fld" id="rnN" maxlength="40" value="${esc(cloud.state.team.name)}"><div class="acts"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Save</button></div></form>`, p => { p.querySelector('#rnF').onsubmit = ev => { ev.preventDefault(); const n = p.querySelector('#rnN').value; sheet.close(); cloud.renameTeam(n); }; });
     if (b.dataset.rm) { const uid = b.dataset.rm, n = cloud.state.team.memberInfo?.[uid]?.name || 'this member'; sheet.confirm('Remove ' + n + '?', 'They leave the team and the items they shared are removed from it.', 'Remove', () => cloud.removeMember(uid).then(() => toast(n + ' removed'))); }
     if (b.dataset.scope) { const sc = new Set(cloud.state.team.scope || []); sc.has(b.dataset.scope) ? sc.delete(b.dataset.scope) : sc.add(b.dataset.scope); cloud.setScope([...sc]); }
+    if (b.dataset.sdef) { cloud.setShareDefault(b.dataset.sdef); toast(b.dataset.sdef === 'shared' ? 'New items will be shared with ' + cloud.state.team.name : 'New items will be private'); }
     if (b.dataset.open) busy(b, async () => { await cloud.switchTeam(b.dataset.open); toast('Switched team'); });
     if (b.dataset.tdel) { const t = cloud.state.myTeams.find(x => x.id === b.dataset.tdel); if (t) sheet.confirm('Delete ' + t.name + '?', 'This team and everything shared in it are removed for all its members.', 'Delete team', () => cloud.deleteTeam(t.id).then(() => toast(t.name + ' deleted'))); }
     if (id === 'cLeave') sheet.confirm('Leave ' + cloud.state.team.name + '?', 'Your shared items are removed from the team. They stay on your phone as private.', 'Leave team', () => cloud.leaveTeam().then(() => toast('You left the team')));

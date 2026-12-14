@@ -9,6 +9,7 @@ What's live, what's next, and what's parked for later. Update this file whenever
 | 2.0 | **Life Bot shell**: side menu, home screen with app cards, settings, one backup for all apps, IndexedDB storage, app plug-in structure. Spare moved in as the first app, with automatic import from the old Spare app |
 | 2.1 | Spare: optional **monthly due date** on fixed expenses, "Next due" banner, items ordered by due date, next payment shown on the Home card |
 | 2.2 | **Sharing**: Google sign-in, teams with invite links, apps shared per team (scope list), Spare items marked Only me / Shared, Spare **Team** view. Firebase (free plan) |
+| 2.3 | **Money in** (paybacks, refunds, cashback…) that adds back to what's left; **default sharing** choice for new items in Settings |
 
 ## Up next (web app)
 - [ ] **Pick the next apps** to add after Spare. Candidates:

@@ -7,7 +7,7 @@ One installable app for running your life. Each tool is a small app inside Life 
 ## Apps
 | App | What it does |
 |---|---|
-| **Spare** | Fixed monthly costs (EMIs, loans, rent) with optional due dates, income, spare money, expenses by category, savings history, and a Team view of shared expenses |
+| **Spare** | Fixed monthly costs (EMIs, loans, rent) with optional due dates, income, money in (paybacks, refunds), spare money, expenses by category, savings history, and a Team view of shared expenses |
 
 ## Install on Android
 Open the live link in Chrome, then tap **Install app** on the home screen banner (or Chrome ⋮ → **Add to Home screen → Install**).
@@ -43,7 +43,7 @@ The app gets its own storage (`ctx.store.get/set`), and shows up in the side men
 
 ## Sharing (teams)
 - Sign in with Google in **Settings → Sharing**, then create a team or join one with an invite link.
-- Each expense and fixed expense can be **Only me** (default, stays on the phone) or **Shared with <team>**.
+- Each expense, money-in entry and fixed expense can be **Only me** (stays on the phone) or **Shared with <team>**. The pre-selected choice is set in **Settings → Sharing → Default for new items**.
 - Spare's **Team** tab shows the team's shared spending: totals, who spent, categories, shared fixed costs.
 - The team owner chooses which apps are shared (`team.scope`). New apps set `shareable: true` and use `ctx.cloud`.
 

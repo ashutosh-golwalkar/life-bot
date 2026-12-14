@@ -19,7 +19,10 @@ const OLD_KEY = 'spare.v1'; // the standalone Spare app's localStorage key (same
 const MIGRATED = 'lifebot.migrated.spare'; // set once, so erasing data later doesn't re-import the old app
 const migrated = () => { try { return localStorage.getItem(MIGRATED) === '1'; } catch (e) { return true; } };
 const markMigrated = () => { try { localStorage.setItem(MIGRATED, '1'); } catch (e) {} };
-const blank = () => ({ v: 1, cats: DCATS.map((n, i) => ({ id: 'c' + i, name: n })), fixed: [], months: {}, exp: [] });
+const DIN = ['Payback', 'Refund', 'Cashback', 'Gift', 'Interest', 'Other income'];
+const blank = () => ({ v: 1, cats: DCATS.map((n, i) => ({ id: 'c' + i, name: n })), inCats: DIN.map((n, i) => ({ id: 'g' + i, name: n })), fixed: [], months: {}, exp: [] });
+// An entry with type 'in' is money coming back (payback, refund, cashback…); anything else is an expense.
+const isIn = e => e.type === 'in';
 const isSpare = d => d && Array.isArray(d.exp) && Array.isArray(d.fixed) && d.months && typeof d.months === 'object';
 
 let S, ctx, ym = curYM(), selCat = null, lastView = 'month', cloudHooked = false;
@@ -37,7 +40,7 @@ function syncShared() {
   if (S.syncTeam !== key) { S.synced = {}; S.syncTeam = key; }
   S.synced ||= {};
   const want = {};
-  for (const e of S.exp) if (e.vis === 'shared') want['exp:' + e.id] = { amt: e.amt, date: e.date, cat: catName(e.cat), note: e.note || '' };
+  for (const e of S.exp) if (e.vis === 'shared') want['exp:' + e.id] = { amt: e.amt, date: e.date, cat: catName(e.cat), note: e.note || '', ...(isIn(e) ? { type: 'in' } : {}) };
   for (const f of S.fixed) if (f.vis === 'shared') want['fixed:' + f.id] = { name: f.name, amt: f.amt, type: f.type, due: f.due || null };
   for (const [k, d] of Object.entries(want)) { const sig = JSON.stringify(d); if (S.synced[k] !== sig) { const [kind, id] = k.split(':'); ctx.cloud.putItem('spare', kind, id, d); S.synced[k] = sig; } }
   for (const k of Object.keys(S.synced)) if (!want[k]) { const [kind, id] = k.split(':'); ctx.cloud.removeItem('spare', kind, id); delete S.synced[k]; }
@@ -50,6 +53,7 @@ const readVis = root => root.querySelector('[data-vis][aria-pressed=true]')?.dat
 const pickVis = (root, btn) => root.querySelectorAll('[data-vis]').forEach(c => c.setAttribute('aria-pressed', c === btn));
 const shTag = x => x.vis === 'shared' ? ' · <span class="sp-sh">Shared</span>' : '';
 let selVis = null;
+const defaultVis = () => ctx.cloud.shareDefault?.() || 'private';
 function commit(msg, before) { save(); ctx.refresh(); if (msg) ctx.toast(msg, before ? undoTo(before) : null); }
 
 // Past months keep the fixed list they had; the current and future months follow the live list.
@@ -61,7 +65,9 @@ function freezePast() {
 const sum = a => a.reduce((s, x) => s + (+x.amt || 0), 0);
 const fixedFor = k => (k < curYM() && S.months[k]?.fixed) || S.fixed;
 const expFor = k => S.exp.filter(e => e.date.startsWith(k));
-const catName = id => (S.cats.find(c => c.id === id) || { name: 'Other' }).name;
+const catName = id => (S.cats.find(c => c.id === id) || S.inCats?.find(c => c.id === id) || { name: 'Other' }).name;
+const outFor = k => expFor(k).filter(e => !isIn(e));
+const inFor = k => expFor(k).filter(isIn);
 
 // Due dates: a fixed expense can have an optional day of the month (1–31) it's due on.
 // Months with fewer days use their last day.
@@ -76,11 +82,14 @@ function nextDue(f) {
 }
 const whenText = n => n.days === 0 ? 'today' : n.days === 1 ? 'tomorrow' : n.d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ' · in ' + n.days + ' days';
 const upcoming = () => S.fixed.map(f => ({ f, n: nextDue(f) })).filter(x => x.n).sort((a, b) => a.n.days - b.n.days);
-function stats(k) { const income = S.months[k]?.income || 0, fixed = sum(fixedFor(k)), spent = sum(expFor(k)); return { income, fixed, spent, spare: income - fixed, saved: income - fixed - spent }; }
+function stats(k) {
+  const income = S.months[k]?.income || 0, fixed = sum(fixedFor(k)), spent = sum(outFor(k)), gained = sum(inFor(k));
+  return { income, fixed, spent, gained, spare: income + gained - fixed, saved: income + gained - fixed - spent };
+}
 function months() { const cm = curYM(), ks = Object.keys(S.months).filter(k => k <= cm && (S.months[k].income || expFor(k).length)); if (!ks.includes(cm)) ks.push(cm); return ks.sort().slice(-12); }
 
 function readOld() { try { const r = localStorage.getItem(OLD_KEY); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
-function normalize(d) { if (!d.cats?.length) d.cats = blank().cats; d.months ||= {}; d.exp ||= []; d.fixed ||= []; return d; }
+function normalize(d) { if (!d.cats?.length) d.cats = blank().cats; if (!d.inCats?.length) d.inCats = blank().inCats; d.months ||= {}; d.exp ||= []; d.fixed ||= []; return d; }
 
 // ---------- sample data ----------
 function sample() {
@@ -104,14 +113,16 @@ function sample() {
 
 // ---------- shared pieces ----------
 const mnav = () => `<div class="sp-mnav"><button class="ib" data-m="-1" aria-label="Previous month">${I.prev}</button><b>${esc(ymLabel(ym))}</b><button class="ib" data-m="1" aria-label="Next month" ${ym >= ymAdd(curYM(), 1) ? 'disabled' : ''}>${I.next}</button></div>`;
+const amtHTML = e => isIn(e) ? `<span class="a num sp-in">+${money(e.amt)}</span>` : `<span class="a num">${money(e.amt)}</span>`;
+function dayTotal(items) { const o = sum(items.filter(x => !isIn(x))), i = sum(items.filter(isIn)); return (o || !i ? money(o) : '') + (i ? (o ? ' · ' : '') + '+' + money(i) : ''); }
 function expRows(list, group) {
-  if (!list.length) return `<div class="empty">No expenses yet for ${esc(ymLabel(ym))}.<br>Tap Add to log one.</div>`;
+  if (!list.length) return `<div class="empty">Nothing logged yet for ${esc(ymLabel(ym))}.<br>Tap Add to log an expense or money in.</div>`;
   list = [...list].sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
   let out = '', d = '';
   for (const e of list) {
-    if (group && e.date !== d) { d = e.date; out += `<div class="sp-day"><span>${esc(dayLabel(d))}</span><span class="num">${money(sum(list.filter(x => x.date === d)))}</span></div>`; }
+    if (group && e.date !== d) { d = e.date; out += `<div class="sp-day"><span>${esc(dayLabel(d))}</span><span class="num">${dayTotal(list.filter(x => x.date === d))}</span></div>`; }
     const cn = catName(e.cat);
-    out += `<button class="item" data-exp="${esc(e.id)}"><span class="dot">${initials(cn)}</span><span class="t"><b>${esc(e.note || cn)}</b><small>${esc(cn)}${group ? '' : ' · ' + esc(dayLabel(e.date, { day: 'numeric', month: 'short' }))}${shTag(e)}</small></span><span class="a num">${money(e.amt)}</span></button>`;
+    out += `<button class="item" data-exp="${esc(e.id)}"><span class="dot">${initials(cn)}</span><span class="t"><b>${esc(e.note || cn)}</b><small>${esc(cn)}${group ? '' : ' · ' + esc(dayLabel(e.date, { day: 'numeric', month: 'short' }))}${shTag(e)}</small></span>${amtHTML(e)}</button>`;
   }
   return out;
 }
@@ -125,11 +136,11 @@ function vMonth() {
     const p = s.spare > 0 ? Math.min(100, s.spent / s.spare * 100) : 100, dl = daysIn(ym) - +today().slice(8) + 1;
     hero = `<p>${past ? 'Saved in ' + esc(ymLabel(ym)) : 'Left to spend in ' + esc(ymLabel(ym, 1))}</p>
       <div class="big num">${money(s.saved)}</div>
-      <p>${s.spare >= 0 ? 'of ' + money(s.spare) + ' spare after ' + money(s.fixed) + ' fixed costs' : 'Fixed costs are ' + money(-s.spare) + ' more than income'}</p>
+      <p>${s.spare >= 0 ? 'of ' + money(s.spare) + ' spare after ' + money(s.fixed) + ' fixed costs' + (s.gained ? ', incl. ' + money(s.gained) + ' money in' : '') : 'Fixed costs are ' + money(-s.spare) + ' more than income'}</p>
       <div class="sp-bar${s.saved < 0 ? ' over' : ''}"><i style="width:${p}%"></i></div>
       <div class="meta"><span>${money(s.spent)} spent${s.spare > 0 ? ' · ' + Math.round(s.spent / s.spare * 100) + '% of spare' : ''}</span><span>${isCur && s.saved > 0 ? money(s.saved / dl) + ' a day for ' + dl + ' days' : s.saved < 0 ? 'Over by ' + money(-s.saved) : ''}</span></div>`;
   }
-  const rows = [['Income', money(s.income)], ['Fixed costs (' + nf + ')', '− ' + money(s.fixed), 'fixed'], ['Spare after fixed', money(s.spare)], ['Spent on expenses', '− ' + money(s.spent), 'add'], [past ? 'Saved' : 'Left so far', money(s.saved), '', 1]]
+  const rows = [['Income', money(s.income)], ...(s.gained ? [['Money in (paybacks, refunds)', '+ ' + money(s.gained), 'add']] : []), ['Fixed costs (' + nf + ')', '− ' + money(s.fixed), 'fixed'], ['Spare after fixed', money(s.spare)], ['Spent on expenses', '− ' + money(s.spent), 'add'], [past ? 'Saved' : 'Left so far', money(s.saved), '', 1]]
     .map(([a, b, v, t]) => (v ? `<button class="row" data-go="${v}">` : `<div class="row${t ? ' tot' : ''}">`) + `<span>${esc(a)}</span><span class="num${t && s.saved < 0 ? ' neg' : ''}">${esc(b)}</span>` + (v ? '</button>' : '</div>')).join('');
   return `<div class="sp-strip">${mnav()}</div><section class="sp-hero">${hero}</section>
     ${S.sample ? '<div class="banner"><span>You’re looking at sample data.</span><button class="lnk" data-do="fresh">Clear it and start fresh</button></div>' : ''}
@@ -137,9 +148,9 @@ function vMonth() {
     <div class="sp-inc"><label for="spIncome">Income this month<small>${past ? 'For ' + esc(ymLabel(ym)) : 'Salary and any other money in'}</small></label>
       <div class="sp-money"><span>₹</span><input id="spIncome" inputmode="decimal" placeholder="0" autocomplete="off" value="${s.income ? s.income.toLocaleString('en-IN') : ''}"></div></div>
     <div class="rows">${rows}</div>
-    <div class="sec"><h2>Recent spending</h2></div>
+    <div class="sec"><h2>Recent</h2></div>
     <div class="list">${expRows([...ex].sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts).slice(0, 6))}</div>
-    ${ex.length > 6 ? `<div class="pad"><button class="lnk" data-go="add">See all ${ex.length} expenses</button></div>` : ''}`;
+    ${ex.length > 6 ? `<div class="pad"><button class="lnk" data-go="add">See all ${ex.length} entries</button></div>` : ''}`;
 }
 
 function vFixed() {
@@ -163,27 +174,36 @@ function vFixed() {
     ${past ? '' : '<div class="pad"><button class="btn wide" data-do="newFixed">Add a fixed expense</button></div>'}`;
 }
 
+let addMode = 'out', selInCat = null;
+const listFor = mode => mode === 'in' ? S.inCats : S.cats;
+function catChips() {
+  const list = listFor(addMode), cur = addMode === 'in' ? selInCat : selCat;
+  return list.map(c => `<button type="button" class="chip" data-cat="${esc(c.id)}" aria-pressed="${c.id === cur}">${esc(c.name)}</button>`).join('');
+}
+const addLabel = () => addMode === 'in' ? 'Add money in' : 'Add expense';
 function vAdd() {
   if (!selCat || !S.cats.some(c => c.id === selCat)) selCat = S.cats[0]?.id;
-  const ex = expFor(ym), dflt = ym === curYM() ? today() : ym + '-01';
+  if (!selInCat || !S.inCats.some(c => c.id === selInCat)) selInCat = S.inCats[0]?.id;
+  const ex = expFor(ym), dflt = ym === curYM() ? today() : ym + '-01', o = sum(outFor(ym)), i = sum(inFor(ym));
   return `<div class="sp-strip">${mnav()}</div>
-    <form class="sp-form" id="spAdd" autocomplete="off">
-      <div class="sp-amt"><span>₹</span><input id="spAmt" inputmode="decimal" placeholder="0" aria-label="Amount"></div>
-      <span class="lbl">Category</span>
-      <div class="chips" role="group" aria-label="Category">${S.cats.map(c => `<button type="button" class="chip" data-cat="${esc(c.id)}" aria-pressed="${c.id === selCat}">${esc(c.name)}</button>`).join('')}</div>
-      ${visPicker(selVis ?? S.lastVis)}
+    <form class="sp-form${addMode === 'in' ? ' in' : ''}" id="spAdd" autocomplete="off">
+      <div class="sp-seg" role="group" aria-label="Type"><button type="button" data-mode="out" aria-pressed="${addMode === 'out'}">Expense</button><button type="button" data-mode="in" aria-pressed="${addMode === 'in'}">Money in</button></div>
+      <div class="sp-amt"><span id="spSign">${addMode === 'in' ? '+₹' : '₹'}</span><input id="spAmt" inputmode="decimal" placeholder="0" aria-label="Amount"></div>
+      <span class="lbl" id="spCatLbl">${addMode === 'in' ? 'What is it?' : 'Category'}</span>
+      <div class="chips" role="group" aria-label="Category" id="spCats">${catChips()}</div>
+      ${visPicker(selVis ?? defaultVis())}
       <div class="two"><div><label class="lbl" for="spDate">Date</label><input class="fld" type="date" id="spDate" value="${dflt}"></div>
         <div><label class="lbl" for="spNote">Note</label><input class="fld" id="spNote" placeholder="Optional" maxlength="60"></div></div>
-      <button class="btn wide" style="margin-top:16px">Add expense</button>
+      <button class="btn wide" style="margin-top:16px" id="spSave">${addLabel()}</button>
     </form>
-    <div class="sec"><h2>${esc(ymLabel(ym))}</h2><p class="sub">${ex.length ? ex.length + ' expenses · ' + money(sum(ex)) + ' total' : ''}</p></div>
+    <div class="sec"><h2>${esc(ymLabel(ym))}</h2><p class="sub">${ex.length ? ex.length + ' entr' + (ex.length === 1 ? 'y' : 'ies') + ' · ' + money(o) + ' spent' + (i ? ' · +' + money(i) + ' in' : '') : ''}</p></div>
     <div class="list">${expRows(ex, 1)}</div>`;
 }
 
 function vInsights() {
   const ms = months(), done = ms.filter(k => k < curYM() && S.months[k]?.income), sv = done.map(k => stats(k).saved), tot = sv.reduce((a, b) => a + b, 0);
   const bi = sv.indexOf(Math.max(...sv));
-  const by = {}; for (const e of expFor(ym)) by[e.cat] = (by[e.cat] || 0) + e.amt;
+  const by = {}; for (const e of outFor(ym)) by[e.cat] = (by[e.cat] || 0) + e.amt;
   const rows = Object.entries(by).sort((a, b) => b[1] - a[1]), s = stats(ym), mx = Math.max(...rows.map(r => r[1]), 1);
   return `<div class="sp-strip">${mnav()}</div>
     <div class="sec"><h2>${done.length ? (tot >= 0 ? 'You saved ' + money(tot) : 'You overspent ' + money(-tot)) : 'Your savings'}</h2>
@@ -204,25 +224,26 @@ function vTeam() {
     <div class="pad" style="margin-top:16px"><button class="btn wide" data-goto="#/settings">${c.loading ? 'Loading…' : c.user ? 'Create or join a team' : 'Sign in to get started'}</button></div>
     <p class="note">Only items you mark Shared go to the team. Everything else stays private on your phone.</p>`;
   if (!shareOn()) return head + `<div class="empty">Spare isn’t shared in ${esc(c.team.name)}. The team owner can turn it on in Settings.</div>`;
-  const all = ctx.cloud.items('spare'), exps = all.filter(i => i.kind === 'exp' && i.data?.date?.startsWith(ym)), fixed = all.filter(i => i.kind === 'fixed');
-  const amt = i => +i.data?.amt || 0, tot = exps.reduce((a, i) => a + amt(i), 0), ftot = fixed.reduce((a, i) => a + amt(i), 0);
+  const all = ctx.cloud.items('spare'), entries = all.filter(i => i.kind === 'exp' && i.data?.date?.startsWith(ym)), fixed = all.filter(i => i.kind === 'fixed');
+  const gain = i => i.data?.type === 'in', exps = entries.filter(i => !gain(i)), gains = entries.filter(gain);
+  const amt = i => +i.data?.amt || 0, tot = exps.reduce((a, i) => a + amt(i), 0), back = gains.reduce((a, i) => a + amt(i), 0), ftot = fixed.reduce((a, i) => a + amt(i), 0);
   const group = key => { const m = {}; for (const i of exps) m[key(i)] = (m[key(i)] || 0) + amt(i); return Object.entries(m).sort((a, b) => b[1] - a[1]); };
   const bars = rows => { const mx = Math.max(...rows.map(r => r[1]), 1); return rows.map(([n, v]) => `<div class="sp-cbar"><div><span>${esc(n)}</span><span class="num">${money(v)} <small>${Math.round(v / (tot || 1) * 100)}%</small></span></div><i style="width:${Math.max(1, v / mx * 100)}%"></i></div>`).join(''); };
   const who = i => ctx.cloud.memberName(i.by);
   const members = c.team.members.map(u => `<span class="sp-av" title="${esc(c.team.memberInfo?.[u]?.name || '')}">${initials(c.team.memberInfo?.[u]?.name || '?')}</span>`).join('');
   let list = '', d = '';
-  for (const i of [...exps].sort((a, b) => b.data.date.localeCompare(a.data.date) || amt(b) - amt(a))) {
-    if (i.data.date !== d) { d = i.data.date; list += `<div class="sp-day"><span>${esc(dayLabel(d))}</span><span class="num">${money(exps.filter(x => x.data.date === d).reduce((a, x) => a + amt(x), 0))}</span></div>`; }
-    list += `<button class="item" data-ti="${esc(i._id)}"><span class="dot">${initials(who(i))}</span><span class="t"><b>${esc(i.data.note || i.data.cat)}</b><small>${esc(i.data.cat)} · ${esc(who(i))}</small></span><span class="a num">${money(amt(i))}</span></button>`;
+  for (const i of [...entries].sort((a, b) => b.data.date.localeCompare(a.data.date) || amt(b) - amt(a))) {
+    if (i.data.date !== d) { d = i.data.date; list += `<div class="sp-day"><span>${esc(dayLabel(d))}</span><span class="num">${dayTotal(entries.filter(x => x.data.date === d).map(x => ({ amt: amt(x), type: x.data.type })))}</span></div>`; }
+    list += `<button class="item" data-ti="${esc(i._id)}"><span class="dot">${initials(who(i))}</span><span class="t"><b>${esc(i.data.note || i.data.cat)}</b><small>${esc(i.data.cat)} · ${esc(who(i))}</small></span>${amtHTML({ amt: amt(i), type: i.data.type })}</button>`;
   }
   return head + `<section class="sp-hero"><p>${esc(c.team.name)} · ${esc(ymLabel(ym))}</p>
-      <div class="big num">${money(tot)}</div>
-      <p>spent together on ${exps.length} shared expense${exps.length === 1 ? '' : 's'}${ftot ? ' · plus ' + money(ftot) + ' a month in shared fixed costs' : ''}</p>
+      <div class="big num">${money(tot - back)}</div>
+      <p>${back ? money(tot) + ' spent − ' + money(back) + ' money back · ' : 'spent together on '}${exps.length} shared expense${exps.length === 1 ? '' : 's'}${ftot ? ' · plus ' + money(ftot) + ' a month in shared fixed costs' : ''}</p>
       <div class="sp-avs">${members}<span>${c.online ? 'Synced' : 'Offline · will sync'}</span></div></section>
     ${exps.length ? `<div class="sec"><h2>Who spent</h2></div><div class="list">${bars(group(who))}</div>
       <div class="sec"><h2>By category</h2></div><div class="list">${bars(group(i => i.data.cat))}</div>` : `<div class="empty">No shared expenses in ${esc(ymLabel(ym))} yet.<br>When you add an expense, choose “Shared with ${esc(c.team.name)}”.</div>`}
     ${fixed.length ? `<div class="sec"><h2>Shared fixed costs</h2><p class="sub">${money(ftot)} every month</p></div><div class="list">${[...fixed].sort((a, b) => amt(b) - amt(a)).map(i => `<button class="item" data-ti="${esc(i._id)}"><span class="dot">${i.data.due ? '<span class="sp-dd">' + i.data.due + '</span>' : initials(i.data.type || 'F')}</span><span class="t"><b>${esc(i.data.name)}</b><small>${esc(i.data.type || '')}${i.data.due ? ' · due ' + ord(i.data.due) : ''} · ${esc(who(i))}</small></span><span class="a num">${money(amt(i))}</span></button>`).join('')}</div>` : ''}
-    ${exps.length ? `<div class="sec"><h2>Shared expenses</h2></div><div class="list">${list}</div>` : ''}
+    ${entries.length ? `<div class="sec"><h2>Shared entries</h2></div><div class="list">${list}</div>` : ''}
     <p class="note">Each person’s own expenses and income stay private. Tap your own items to edit them; others’ items are view-only.</p>`;
 }
 function teamItemSheet(docId) {
@@ -232,7 +253,7 @@ function teamItemSheet(docId) {
     if (i.kind === 'fixed') { const f = S.fixed.find(x => x.id === i.id); if (f) return fixedSheet(f); }
   }
   const d = i.data || {}, rows = i.kind === 'exp'
-    ? [['Amount', money(d.amt)], ['Date', dayLabel(d.date, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })], ['Category', d.cat], ['Added by', ctx.cloud.memberName(i.by)]]
+    ? [['Amount', (d.type === 'in' ? '+' : '') + money(d.amt)], ['Type', d.type === 'in' ? 'Money in' : 'Expense'], ['Date', dayLabel(d.date, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })], ['Category', d.cat], ['Added by', ctx.cloud.memberName(i.by)]]
     : [['Every month', money(d.amt)], ['Type', d.type], ['Due', d.due ? ord(d.due) + ' of every month' : 'No due date'], ['Added by', ctx.cloud.memberName(i.by)]];
   ctx.sheet.open(`<h3>${esc(d.note || d.name || d.cat)}</h3><div class="rows" style="margin:0">${rows.map(([a, b]) => `<div class="row"><span>${esc(a)}</span><span class="num">${esc(b)}</span></div>`).join('')}</div>
     <p class="note" style="margin:12px 0 0">Only ${esc(ctx.cloud.memberName(i.by))} can change this.</p><div class="acts"><button class="btn ghost" data-close>Close</button></div>`);
@@ -261,7 +282,7 @@ function fixedSheet(f) {
     <label class="lbl" for="fD">Due date each month (optional)</label>
     <select class="fld" id="fD"><option value="">No due date</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}"${f?.due === i + 1 ? ' selected' : ''}>${ord(i + 1)} of every month</option>`).join('')}</select>
     <p class="note" style="margin:6px 0 0">In shorter months, a 29th–31st due date falls on the last day.</p>
-    ${visPicker(f?.vis)}
+    ${visPicker(f ? f.vis : defaultVis())}
     <div class="acts">${f ? '<button type="button" class="btn danger" id="fDel">Delete</button>' : '<button type="button" class="btn ghost" data-close>Cancel</button>'}<button class="btn">Save</button></div></form>`, p => {
     p.querySelector('#fxF').onsubmit = e => {
       e.preventDefault();
@@ -279,44 +300,53 @@ function fixedSheet(f) {
   });
 }
 function expSheet(e) {
-  ctx.sheet.open(`<h3>Edit expense</h3><form id="eF"><label class="lbl" for="eA">Amount</label><input class="fld" id="eA" inputmode="decimal" value="${e.amt}">
-    <label class="lbl" for="eC">Category</label><select class="fld" id="eC">${S.cats.map(c => `<option value="${esc(c.id)}"${c.id === e.cat ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+  const opts = (mode, cur) => listFor(mode).map(c => `<option value="${esc(c.id)}"${c.id === cur ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
+  let mode = isIn(e) ? 'in' : 'out';
+  ctx.sheet.open(`<h3>Edit entry</h3><form id="eF"><div class="sp-seg" role="group" aria-label="Type"><button type="button" data-et="out" aria-pressed="${mode === 'out'}">Expense</button><button type="button" data-et="in" aria-pressed="${mode === 'in'}">Money in</button></div>
+    <label class="lbl" for="eA">Amount</label><input class="fld" id="eA" inputmode="decimal" value="${e.amt}">
+    <label class="lbl" for="eC">Category</label><select class="fld" id="eC">${opts(mode, e.cat)}</select>
     <div class="two"><div><label class="lbl" for="eD">Date</label><input class="fld" type="date" id="eD" value="${esc(e.date)}"></div><div><label class="lbl" for="eN">Note</label><input class="fld" id="eN" maxlength="60" value="${esc(e.note)}"></div></div>
     ${visPicker(e.vis)}
     <div class="acts"><button type="button" class="btn danger" id="eDel">Delete</button><button class="btn">Save</button></div></form>`, p => {
-    p.onclick = ev => { const v = ev.target.closest('[data-vis]'); if (v) pickVis(p, v); };
+    p.onclick = ev => {
+      const v = ev.target.closest('[data-vis]'); if (v) pickVis(p, v);
+      const t = ev.target.closest('[data-et]');
+      if (t && t.dataset.et !== mode) { mode = t.dataset.et; p.querySelectorAll('[data-et]').forEach(b => b.setAttribute('aria-pressed', b.dataset.et === mode)); p.querySelector('#eC').innerHTML = opts(mode, null); }
+    };
     p.querySelector('#eF').onsubmit = ev => {
       ev.preventDefault(); const amt = num(p.querySelector('#eA').value), date = p.querySelector('#eD').value; if (!amt || !date) return;
       const b = snap(), item = Object.assign(S.exp.find(x => x.id === e.id), { amt, date, cat: p.querySelector('#eC').value, note: p.querySelector('#eN').value.trim() });
+      if (mode === 'in') item.type = 'in'; else delete item.type;
       const v = readVis(p); if (v) item.vis = v;
-      freezePast(); ctx.sheet.close(); commit('Expense updated', b);
+      freezePast(); ctx.sheet.close(); commit(mode === 'in' ? 'Money in updated' : 'Expense updated', b);
     };
-    p.querySelector('#eDel').onclick = () => { const b = snap(); S.exp = S.exp.filter(x => x.id !== e.id); ctx.sheet.close(); commit('Expense deleted', b); };
+    p.querySelector('#eDel').onclick = () => { const b = snap(); S.exp = S.exp.filter(x => x.id !== e.id); ctx.sheet.close(); commit('Entry deleted', b); };
   });
 }
 function settingsSheet() {
   const old = readOld();
   ctx.sheet.open(`<h3>Spare settings</h3>
-    <span class="lbl">Expense categories (tap to remove)</span>
-    <div class="chips" id="sCats">${S.cats.map(c => `<button type="button" class="chip" data-rm="${esc(c.id)}" aria-label="Remove ${esc(c.name)}">${esc(c.name)} ✕</button>`).join('')}</div>
-    <form id="sAddC" class="two" style="margin-top:10px"><input class="fld" id="sNew" maxlength="24" placeholder="New category"><button class="btn ghost">Add</button></form>
+    ${[['cats', 'Expense categories'], ['inCats', 'Money-in types']].map(([key, title]) => `
+    <span class="lbl" style="margin-top:16px">${title} (tap to remove)</span>
+    <div class="chips" data-list="${key}">${S[key].map(c => `<button type="button" class="chip" data-rm="${esc(c.id)}" aria-label="Remove ${esc(c.name)}">${esc(c.name)} ✕</button>`).join('')}</div>
+    <form data-addto="${key}" class="two" style="margin-top:10px"><input class="fld" maxlength="24" placeholder="${key === 'cats' ? 'New category' : 'New money-in type'}"><button class="btn ghost">Add</button></form>`).join('')}
     ${old ? '<span class="lbl" style="margin-top:20px">Old Spare app</span><p class="sub" style="margin:0 0 10px">Data from the standalone Spare app was found on this phone.</p><button class="btn ghost wide" id="sOld">Import it (replaces Spare data here)</button>' : ''}
     <div class="acts"><button class="btn ghost" id="sSample">Load sample data</button><button class="btn danger" id="sClear">Erase Spare data</button></div>
     <p class="note" style="margin:12px 0 0">Backup and restore for all apps is in Settings in the menu.</p>`, p => {
-    p.querySelector('#sCats').onclick = ev => {
-      const id = ev.target.closest('[data-rm]')?.dataset.rm; if (!id) return;
-      if (S.cats.length < 2) return ctx.toast('Keep at least one category');
-      const c = S.cats.find(x => x.id === id), used = S.exp.filter(x => x.cat === id).length, b = snap();
-      S.cats = S.cats.filter(x => x.id !== id);
-      const other = S.cats.find(x => x.name === 'Other') || S.cats[0];
+    p.querySelectorAll('[data-list]').forEach(box => box.onclick = ev => {
+      const id = ev.target.closest('[data-rm]')?.dataset.rm, key = box.dataset.list; if (!id) return;
+      if (S[key].length < 2) return ctx.toast('Keep at least one');
+      const c = S[key].find(x => x.id === id), used = S.exp.filter(x => x.cat === id).length, b = snap();
+      S[key] = S[key].filter(x => x.id !== id);
+      const other = S[key].find(x => /^other/i.test(x.name)) || S[key][0];
       S.exp.forEach(x => { if (x.cat === id) x.cat = other.id; });
       commit('Removed ' + c.name + (used ? ' · ' + used + ' moved to ' + other.name : ''), b); settingsSheet();
-    };
-    p.querySelector('#sAddC').onsubmit = ev => {
-      ev.preventDefault(); const n = p.querySelector('#sNew').value.trim(); if (!n) return;
-      if (S.cats.some(c => c.name.toLowerCase() === n.toLowerCase())) return ctx.toast('Already have ' + n);
-      S.cats.push({ id: uid(), name: n }); commit('Added ' + n); settingsSheet();
-    };
+    });
+    p.querySelectorAll('[data-addto]').forEach(f => f.onsubmit = ev => {
+      ev.preventDefault(); const key = f.dataset.addto, n = f.querySelector('input').value.trim(); if (!n) return;
+      if (S[key].some(c => c.name.toLowerCase() === n.toLowerCase())) return ctx.toast('Already have ' + n);
+      S[key].push({ id: uid(), name: n }); commit('Added ' + n); settingsSheet();
+    });
     p.querySelector('#sOld')?.addEventListener('click', () => ctx.sheet.confirm('Import from old Spare?', 'Replaces the Spare data in Life Bot with the data from the old app. You can undo right after.', 'Import', () => { const b = snap(); unshareAll(); S = normalize(readOld()); delete S.sample; freezePast(); commit('Imported from old Spare app', b); }));
     p.querySelector('#sSample').onclick = () => ctx.sheet.confirm('Load sample data?', 'Replaces your Spare data. You can undo right after.', 'Load sample', () => { const b = snap(); unshareAll(); S = sample(); commit('Sample data loaded', b); });
     p.querySelector('#sClear').onclick = () => ctx.sheet.confirm('Erase Spare data?', 'Fixed expenses, income and every expense will be deleted, and anything you shared is removed from your team.', 'Erase', () => { const b = snap(); unshareAll(); S = blank(); S.fresh = true; commit('Spare data erased', b); });
@@ -326,15 +356,24 @@ function settingsSheet() {
 // ---------- events ----------
 function bind(el) {
   el.onclick = e => {
-    const x = e.target.closest('[data-exp],[data-fx],[data-go],[data-cat],[data-m],[data-do],[data-vis],[data-ti],[data-goto]'); if (!x) return;
+    const x = e.target.closest('[data-exp],[data-fx],[data-go],[data-cat],[data-m],[data-do],[data-vis],[data-ti],[data-goto],[data-mode]'); if (!x) return;
     if (x.dataset.vis) { selVis = x.dataset.vis; pickVis(el, x); }
+    else if (x.dataset.mode) {
+      addMode = x.dataset.mode;
+      el.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === addMode));
+      el.querySelector('#spAdd').classList.toggle('in', addMode === 'in');
+      el.querySelector('#spCats').innerHTML = catChips();
+      el.querySelector('#spCatLbl').textContent = addMode === 'in' ? 'What is it?' : 'Category';
+      el.querySelector('#spSign').textContent = addMode === 'in' ? '+₹' : '₹';
+      el.querySelector('#spSave').textContent = addLabel();
+    }
     else if (x.dataset.ti) teamItemSheet(x.dataset.ti);
     else if (x.dataset.goto) ctx.go(x.dataset.goto);
     else if (x.dataset.m) { ym = ymAdd(ym, +x.dataset.m); ctx.refresh(); }
     else if (x.dataset.exp) expSheet(S.exp.find(v => v.id === x.dataset.exp));
     else if (x.dataset.fx) fixedSheet(S.fixed.find(v => v.id === x.dataset.fx));
     else if (x.dataset.go) ctx.go('#/spare/' + x.dataset.go);
-    else if (x.dataset.cat) { selCat = x.dataset.cat; el.querySelectorAll('[data-cat]').forEach(c => c.setAttribute('aria-pressed', c.dataset.cat === selCat)); }
+    else if (x.dataset.cat) { if (addMode === 'in') selInCat = x.dataset.cat; else selCat = x.dataset.cat; el.querySelectorAll('[data-cat]').forEach(c => c.setAttribute('aria-pressed', c.dataset.cat === x.dataset.cat)); }
     else if (x.dataset.do === 'newFixed') fixedSheet(null);
     else if (x.dataset.do === 'fresh') { const b = snap(); unshareAll(); S = blank(); S.fresh = true; commit('Cleared · add your fixed costs to begin', b); ctx.go('#/spare/fixed'); }
   };
@@ -348,13 +387,14 @@ function bind(el) {
     const amt = num(el.querySelector('#spAmt').value), date = el.querySelector('#spDate').value;
     if (!amt) { el.querySelector('#spAmt').focus(); return ctx.toast('Enter an amount'); }
     if (!date) return ctx.toast('Pick a date');
-    const id = uid(), cat = selCat, vis = shareOn() ? readVis(el) || 'private' : undefined;
+    const id = uid(), gain = addMode === 'in', cat = gain ? selInCat : selCat, vis = shareOn() ? readVis(el) || 'private' : undefined;
     const item = { id, date, amt, cat, note: el.querySelector('#spNote').value.trim(), ts: Date.now() };
-    if (vis) { item.vis = vis; S.lastVis = vis; selVis = null; }
+    if (gain) item.type = 'in';
+    if (vis) { item.vis = vis; selVis = null; }
     S.exp.push(item); delete S.fresh; freezePast();
     if (date.slice(0, 7) !== ym) ym = date.slice(0, 7);
     save(); ctx.refresh();
-    ctx.toast(money(amt) + ' · ' + catName(cat) + (vis === 'shared' ? ' · Shared' : ''), () => { S.exp = S.exp.filter(v => v.id !== id); save(); ctx.refresh(); });
+    ctx.toast((gain ? '+' : '') + money(amt) + ' · ' + catName(cat) + (vis === 'shared' ? ' · Shared' : ''), () => { S.exp = S.exp.filter(v => v.id !== id); save(); ctx.refresh(); });
   };
 }
 

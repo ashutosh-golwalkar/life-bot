@@ -218,6 +218,11 @@ export async function renameTeam(name) {
   try { await B.batch([['update', 'teams/' + t.id, { name }], ['set', 'invites/' + t.inviteCode, { teamId: t.id, name }]]); } catch (e) { fail(e); }
 }
 
+// ---------- default for new items (this phone) ----------
+const DEF = 'lifebot.shareDefault';
+export const shareDefault = () => { try { return localStorage.getItem(DEF) === 'shared' ? 'shared' : 'private'; } catch (e) { return 'private'; } };
+export function setShareDefault(v) { try { localStorage.setItem(DEF, v === 'shared' ? 'shared' : 'private'); } catch (e) {} emit(); }
+
 // ---------- shared items, for apps ----------
 // Each app shares records by kind (e.g. Spare: 'exp' and 'fixed'). Ids are the app's own ids.
 export const sharing = appId => !!(state.user && state.team && (state.team.scope || []).includes(appId));
