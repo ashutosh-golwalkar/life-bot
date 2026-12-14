@@ -8,6 +8,7 @@ What's live, what's next, and what's parked for later. Update this file whenever
 | 1.0 | **Spare** as a standalone app: fixed monthly costs, income and spare money, expenses by category, category spend and savings history, local storage, backup/restore, installable web app |
 | 2.0 | **Life Bot shell**: side menu, home screen with app cards, settings, one backup for all apps, IndexedDB storage, app plug-in structure. Spare moved in as the first app, with automatic import from the old Spare app |
 | 2.1 | Spare: optional **monthly due date** on fixed expenses, "Next due" banner, items ordered by due date, next payment shown on the Home card |
+| 2.2 | **Sharing**: Google sign-in, teams with invite links, apps shared per team (scope list), Spare items marked Only me / Shared, Spare **Team** view. Firebase (free plan) |
 
 ## Up next (web app)
 - [ ] **Pick the next apps** to add after Spare. Candidates:

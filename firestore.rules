@@ -1,0 +1,78 @@
+rules_version = '2';
+
+// Life Bot sharing rules. Paste into Firebase console → Firestore Database → Rules → Publish.
+// - You can only see your own user record.
+// - Only members of a team can see the team and its shared items.
+// - Joining needs the current invite code, and only adds yourself.
+// - Shared items can be changed only by whoever added them (or the team owner, for clean-up).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function teamDoc(t) { return get(/databases/$(database)/documents/teams/$(t)).data; }
+    function isMember(t) { return signedIn() && me() in teamDoc(t).members; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function infoOnlyMine() {
+      return !('memberInfo' in changed())
+        || request.resource.data.get('memberInfo', {}).diff(resource.data.get('memberInfo', {})).affectedKeys().hasOnly([me()]);
+    }
+
+    match /users/{userId} {
+      allow read, write: if signedIn() && me() == userId;
+    }
+
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update: if signedIn()
+        && request.resource.data.keys().hasOnly(['teamId', 'name'])
+        && getAfter(/databases/$(database)/documents/teams/$(request.resource.data.teamId)).data.owner == me();
+      allow delete: if signedIn() && get(/databases/$(database)/documents/teams/$(resource.data.teamId)).data.owner == me();
+    }
+
+    match /teams/{t} {
+      allow read: if signedIn() && me() in resource.data.members;
+
+      allow create: if signedIn()
+        && request.resource.data.owner == me()
+        && request.resource.data.members == [me()]
+        && request.resource.data.inviteCode is string
+        && request.resource.data.inviteCode.size() >= 10
+        && request.resource.data.scope is list;
+
+      allow update: if signedIn() && (
+        // the owner manages the team (name, scope, invite code, removing members) and stays owner
+        (resource.data.owner == me() && request.resource.data.owner == me() && me() in request.resource.data.members)
+        // a member leaves: removes only themselves
+        || (me() in resource.data.members
+            && !(me() in request.resource.data.members)
+            && changed().hasOnly(['members', 'memberInfo'])
+            && request.resource.data.members.toSet() == resource.data.members.toSet().difference([me()].toSet())
+            && infoOnlyMine())
+        // someone joins with the current invite code: adds only themselves
+        || (!(me() in resource.data.members)
+            && request.resource.data.joinCode == resource.data.inviteCode
+            && changed().hasOnly(['members', 'memberInfo', 'joinCode'])
+            && request.resource.data.members.toSet() == resource.data.members.toSet().union([me()].toSet())
+            && request.resource.data.members.size() <= 20
+            && infoOnlyMine())
+      );
+
+      allow delete: if signedIn() && resource.data.owner == me();
+
+      match /items/{itemId} {
+        allow read: if isMember(t);
+        allow create: if isMember(t)
+          && request.resource.data.by == me()
+          && request.resource.data.keys().hasOnly(['app', 'kind', 'id', 'data', 'by', 'byName', 'updated']);
+        allow update: if isMember(t)
+          && resource.data.by == me()
+          && request.resource.data.by == me()
+          && request.resource.data.keys().hasOnly(['app', 'kind', 'id', 'data', 'by', 'byName', 'updated']);
+        allow delete: if isMember(t)
+          && (resource.data.by == me() || teamDoc(t).owner == me());
+      }
+    }
+  }
+}

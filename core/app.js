@@ -1,9 +1,10 @@
 // Life Bot shell: routing, side menu, home, settings, backup.
 import apps from '../apps/registry.js';
 import { openStore, scoped, dumpAll, replaceAll, storeMode, isPersisted } from './store.js';
-import { $, esc, toast, sheet, today } from './ui.js';
+import { $, esc, toast, sheet, today, initials } from './ui.js';
+import * as cloud from './cloud.js';
 
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const main = $('#main'), tabsEl = $('#tabs'), drawer = $('#drawer');
 const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -26,7 +27,7 @@ function parse() {
 const ctxs = new Map();
 function ctxFor(app) {
   if (!ctxs.has(app.id)) ctxs.set(app.id, {
-    store: scoped(app.id), toast, sheet, go,
+    store: scoped(app.id), toast, sheet, go, cloud,
     refresh: () => render(true),
     get route() { return route; },
   });
@@ -119,10 +120,41 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInsta
 addEventListener('appinstalled', () => { deferredInstall = null; toast('Life Bot is installed'); });
 
 // ---------- settings ----------
+function sharingHTML() {
+  const c = cloud.state, pending = sessionStorage.getItem('lifebot.join') || '';
+  const err = c.error ? `<p class="neg" style="margin-top:10px">${esc(c.error)}</p>` : '';
+  const head = `<div class="sec"><h2>Sharing</h2><p class="sub">Share chosen items with family or friends. Only things you mark <b>Shared</b> go to the cloud; everything else stays on this phone.</p></div>`;
+  if (!c.configured) return head + `<div class="set"><p>Sharing needs a one-time Firebase setup before it can be switched on.</p></div>`;
+  if (!c.user) return head + `<div class="set">${pending ? '<p><b>You’ve been invited to a team.</b> Sign in to join it.</p>' : ''}
+      <button class="btn wide" id="cSign" ${c.loading ? 'disabled' : ''}>${c.loading ? 'Loading…' : 'Sign in with Google'}</button>${err}</div>`;
+  const acct = `<div class="set"><div class="row" style="border:0;padding:0"><span><b style="color:var(--ink);font-weight:600">${esc(c.user.name)}</b><br><small>${esc(c.user.email)}</small></span><button class="lnk" id="cOut">Sign out</button></div></div>`;
+  if (!c.team) return head + acct + `
+    <div class="set"><h3>Create a team</h3><p>You’ll get a link to invite others.</p>
+      <form class="two" id="cCreate"><input class="fld" id="tName" maxlength="40" placeholder="e.g. Home"><button class="btn">Create</button></form></div>
+    <div class="set"><h3>Join a team</h3><p>Paste the invite link or code you were sent.</p>
+      <form class="two" id="cJoin"><input class="fld" id="jCode" placeholder="Invite link or code" value="${esc(pending)}"><button class="btn ${pending ? '' : 'ghost'}">Join</button></form>${err}</div>`;
+  const t = c.team, owner = cloud.isOwner(), shareable = apps.filter(a => a.shareable);
+  const members = t.members.map(uid => { const m = t.memberInfo?.[uid] || {}; return `<div class="item" style="min-height:52px"><span class="dot">${initials(m.name || '?')}</span><span class="t"><b>${esc(m.name || 'Member')}${uid === c.user.uid ? ' (you)' : ''}</b><small>${esc(m.email || '')}${uid === t.owner ? ' · Owner' : ''}</small></span>${owner && uid !== c.user.uid ? `<button class="lnk" data-rm="${esc(uid)}" style="color:var(--red)">Remove</button>` : ''}</div>`; }).join('');
+  return head + acct + `
+    <div class="set"><div class="row" style="border:0;padding:0 0 4px"><h3 style="margin:0">${esc(t.name)}</h3>${owner ? '<button class="lnk" id="cRename">Rename</button>' : ''}</div>
+      <p>${t.members.length} member${t.members.length > 1 ? 's' : ''}${c.online ? '' : ' · You’re offline. Changes will sync when you’re back online.'}</p>
+      <div>${members}</div></div>
+    <div class="set"><h3>Invite people</h3><p>Anyone with this link can join after signing in with Google.</p>
+      <input class="fld" readonly id="cLink" value="${esc(cloud.inviteLink())}">
+      <div class="acts" style="margin-top:10px"><button class="btn" id="cShare">Share link</button><button class="btn ghost" id="cCopy">Copy</button></div>
+      ${owner ? '<button class="lnk" id="cNew">Make a new link (the old one stops working)</button>' : ''}</div>
+    <div class="set"><h3>Apps shared with this team</h3><p>${owner ? 'Choose which apps can share items with the team.' : 'Only the team owner can change this.'}</p>
+      <div class="chips">${shareable.map(a => `<button class="chip" data-scope="${esc(a.id)}" aria-pressed="${(t.scope || []).includes(a.id)}" ${owner ? '' : 'disabled'}>${esc(a.name)}</button>`).join('')}</div></div>
+    <div class="set">${owner ? '<button class="btn danger" id="cDel">Delete team</button><p style="margin:8px 0 0">Removes the team and everything shared in it for all members. Each person’s private data stays on their phone.</p>' : '<button class="btn danger" id="cLeave">Leave team</button><p style="margin:8px 0 0">Your shared items are removed from the team. They stay on your phone.</p>'}${err}</div>`;
+}
+
+let lastShare = '';
 async function renderSettings() {
+  const keep = ['tName', 'jCode', 'rPaste'].map(id => [id, $('#' + id)?.value]).filter(([, v]) => v);
   const where = { idb: 'Saved in this browser’s database on this phone.', local: 'Saved in this browser’s basic storage on this phone.', memory: 'This browser isn’t letting Life Bot save. Data will be lost when you close it, so download a backup.' }[storeMode()];
-  main.innerHTML = `
-    <div class="sec"><h2>Your data</h2><p class="sub">Nothing leaves your phone unless you export it.</p></div>
+  lastShare = sharingHTML();
+  main.innerHTML = lastShare + `
+    <div class="sec"><h2>Your data</h2><p class="sub">Private data never leaves your phone unless you export it.</p></div>
     <div class="set"><h3>Storage</h3><p id="stStatus">${esc(where)}</p></div>
     <div class="set"><h3>Backup</h3><p>One file with every app’s data. Keep it in Drive or email it to yourself, and restore it on any phone.</p>
       <div class="acts" style="margin-top:0"><button class="btn" id="bDown">Download file</button><button class="btn ghost" id="bCopy">Copy as text</button></div></div>
@@ -132,16 +164,35 @@ async function renderSettings() {
       <button class="btn ghost wide" id="rPasteBtn" style="margin-top:8px">Restore pasted backup</button></div>
     <div class="set"><h3>Erase everything</h3><p>Deletes all Life Bot data from this phone.</p><button class="btn danger" id="eraseBtn">Erase all data</button></div>
     <p class="note">Life Bot ${VERSION}</p>`;
-  isPersisted().then(p => { if (p && storeMode() === 'idb') $('#stStatus').textContent = where + ' Protected from automatic clean-up.'; });
+  for (const [id, v] of keep) { const el = $('#' + id); if (el) el.value = v; }
+  isPersisted().then(p => { if (p && storeMode() === 'idb' && $('#stStatus')) $('#stStatus').textContent = where + ' Protected from automatic clean-up.'; });
+  const busy = async (btn, fn) => { if (btn) btn.disabled = true; try { await fn(); } catch (e) {} finally { if (btn?.isConnected) btn.disabled = false; } };
   main.onclick = async e => {
-    const id = e.target.closest('button')?.id;
+    const b = e.target.closest('button'); if (!b) return; const id = b.id;
     if (id === 'bDown') download();
     if (id === 'bCopy') { try { await navigator.clipboard.writeText(backupText()); toast('Backup copied'); } catch (err) { const t = $('#rPaste'); t.value = backupText(); t.select(); toast('Select all and copy the text'); } }
     if (id === 'rPasteBtn') restoreText($('#rPaste').value);
-    if (id === 'eraseBtn') sheet.confirm('Erase all data?', 'Every app’s data will be deleted from this phone. Download a backup first if you might want it back.', 'Erase everything', async () => { await replaceAll({}); await initApps(); toast('All data erased'); go('#/'); });
+    if (id === 'eraseBtn') sheet.confirm('Erase all data?', 'Every app’s data will be deleted from this phone. Download a backup first if you might want it back. Shared items in your team aren’t affected.', 'Erase everything', async () => { await replaceAll({}); await initApps(); toast('All data erased'); go('#/'); });
+    // sharing
+    if (id === 'cSign') busy(b, () => cloud.signIn());
+    if (id === 'cOut') sheet.confirm('Sign out?', 'Shared items stop syncing on this phone until you sign in again. Nothing is deleted.', 'Sign out', () => cloud.signOut());
+    if (id === 'cShare') { const url = cloud.inviteLink(); try { if (navigator.share) await navigator.share({ title: 'Join ' + cloud.state.team.name + ' on Life Bot', text: 'Join my team "' + cloud.state.team.name + '" on Life Bot:', url }); else throw 0; } catch (err) { if (err?.name !== 'AbortError') copyLink(); } }
+    if (id === 'cCopy') copyLink();
+    if (id === 'cNew') sheet.confirm('Make a new invite link?', 'The current link stops working. People already in the team stay in.', 'New link', () => cloud.newInvite().then(() => toast('New invite link ready')));
+    if (id === 'cRename') sheet.open(`<h3>Rename team</h3><form id="rnF"><input class="fld" id="rnN" maxlength="40" value="${esc(cloud.state.team.name)}"><div class="acts"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Save</button></div></form>`, p => { p.querySelector('#rnF').onsubmit = ev => { ev.preventDefault(); const n = p.querySelector('#rnN').value; sheet.close(); cloud.renameTeam(n); }; });
+    if (b.dataset.rm) { const uid = b.dataset.rm, n = cloud.state.team.memberInfo?.[uid]?.name || 'this member'; sheet.confirm('Remove ' + n + '?', 'They leave the team and the items they shared are removed from it.', 'Remove', () => cloud.removeMember(uid).then(() => toast(n + ' removed'))); }
+    if (b.dataset.scope) { const sc = new Set(cloud.state.team.scope || []); sc.has(b.dataset.scope) ? sc.delete(b.dataset.scope) : sc.add(b.dataset.scope); cloud.setScope([...sc]); }
+    if (id === 'cLeave') sheet.confirm('Leave ' + cloud.state.team.name + '?', 'Your shared items are removed from the team. They stay on your phone as private.', 'Leave team', () => cloud.leaveTeam().then(() => toast('You left the team')));
+    if (id === 'cDel') sheet.confirm('Delete ' + cloud.state.team.name + '?', 'Everything shared in this team is removed for all members. Private data on each phone isn’t touched.', 'Delete team', () => cloud.deleteTeam().then(() => toast('Team deleted')));
+  };
+  main.onsubmit = async e => {
+    e.preventDefault(); const btn = e.target.querySelector('button');
+    if (e.target.id === 'cCreate') busy(btn, async () => { await cloud.createTeam($('#tName').value || 'Home', apps.filter(a => a.shareable).map(a => a.id)); toast('Team created. Now invite people.'); });
+    if (e.target.id === 'cJoin') busy(btn, async () => { const n = await cloud.joinTeam($('#jCode').value); sessionStorage.removeItem('lifebot.join'); toast('You joined ' + n); });
   };
   main.onchange = e => { if (e.target.id === 'rFile' && e.target.files[0]) e.target.files[0].text().then(restoreText); };
 }
+async function copyLink() { try { await navigator.clipboard.writeText(cloud.inviteLink()); toast('Invite link copied'); } catch (e) { const el = $('#cLink'); el?.select(); toast('Select the link and copy it'); } }
 const backupText = () => JSON.stringify({ app: 'life-bot', v: 1, exported: new Date().toISOString(), data: dumpAll() });
 async function download() {
   const name = 'life-bot-backup-' + today() + '.json';
@@ -171,6 +222,11 @@ async function boot() {
   await openStore();
   await initApps();
   addEventListener('hashchange', () => render());
+  // invite links look like ...?join=CODE
+  const q = new URLSearchParams(location.search);
+  if (q.get('join')) { sessionStorage.setItem('lifebot.join', q.get('join')); history.replaceState(null, '', location.pathname + '#/settings'); }
+  if (cloud.state.configured && (cloud.wasSignedIn() || sessionStorage.getItem('lifebot.join'))) cloud.start().catch(() => {});
+  cloud.onChange(() => { if (route.app === 'settings' && !sheet.isOpen && sharingHTML() !== lastShare) render(true); });
   render();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 }

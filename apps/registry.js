@@ -4,11 +4,15 @@
 //   id, name, desc, icon (svg string)
 //   css?        path to its stylesheet, e.g. 'apps/spare/spare.css'
 //   tabs?       [{ id, label, icon, primary? }]  bottom tab bar inside the app; first tab is the default
-//   init(ctx)   load data; ctx = { store, toast, sheet, go, refresh, route }
+//   init(ctx)   load data; ctx = { store, toast, sheet, go, refresh, route, cloud }
 //   render(view, el, ctx)   draw a view into el (event handlers go on el.onclick / el.onsubmit / el.onchange)
 //   actions?(view)          header buttons: [{ id, label, icon, onClick }]
 //   summary?()              home card: { value, label, sub, note?, meter?, over?, quick?: [{ label, href }] }
 //   importLegacy?(obj)      return true if it recognised and imported a backup from an older standalone app
+//   shareable?  true if the app can share items with a team. It then uses ctx.cloud:
+//               sharing(appId), putItem(appId, kind, id, data), removeItem(appId, kind, id),
+//               items(appId, kind), memberName(uid), state, onChange(fn). The team owner picks which
+//               apps are shared (team.scope), so a new app plugs into the same team automatically.
 import spare from './spare/index.js';
 
 export default [spare];

@@ -39,3 +39,9 @@
 .sp-tbl th{font-weight:500;color:var(--mute);text-align:right;padding:8px 0;border-bottom:1px solid var(--rule)}
 .sp-tbl td{text-align:right;padding:10px 0;border-bottom:1px solid var(--rule)}
 .sp-tbl th:first-child,.sp-tbl td:first-child{text-align:left}
+.sp-sh{color:var(--teal);font-weight:600}
+.sp-vis .chip{display:inline-flex;align-items:center;gap:6px}
+.sp-vis .chip svg{width:16px;height:16px}
+.sp-avs{display:flex;align-items:center;gap:6px;margin-top:14px;font-size:13px;opacity:.9;flex-wrap:wrap}
+.sp-av{width:30px;height:30px;border-radius:15px;background:rgb(255 255 255/.18);display:grid;place-items:center;font-size:12px;font-weight:600}
+.sp-avs span:last-child{margin-left:6px}

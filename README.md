@@ -7,7 +7,7 @@ One installable app for running your life. Each tool is a small app inside Life 
 ## Apps
 | App | What it does |
 |---|---|
-| **Spare** | Fixed monthly costs (EMIs, loans, rent) with optional due dates, income, spare money, expenses by category, savings history |
+| **Spare** | Fixed monthly costs (EMIs, loans, rent) with optional due dates, income, spare money, expenses by category, savings history, and a Team view of shared expenses |
 
 ## Install on Android
 Open the live link in Chrome, then tap **Install app** on the home screen banner (or Chrome ⋮ → **Add to Home screen → Install**).
@@ -21,6 +21,10 @@ index.html          shell markup
 core/app.js         routing, side menu, home, settings, backup/restore
 core/store.js       storage (IndexedDB → localStorage → memory), namespaced per app
 core/ui.js          shared helpers: dates, money, toast, bottom sheets
+core/cloud.js       sign-in, teams, invites and shared items (Firebase)
+core/firebase-config.js  Firebase web config (null = sharing off)
+firestore.rules     security rules to paste into Firebase
+vendor/             pinned Firebase build
 core/styles.css     theme and shared components
 apps/registry.js    list of apps + the app module contract
 apps/spare/         Spare: index.js (logic + views), spare.css
@@ -35,6 +39,20 @@ icons/              app icons
 3. Add its files to `SHELL` in `sw.js` and bump `VERSION`.
 
 The app gets its own storage (`ctx.store.get/set`), and shows up in the side menu, on the home screen and in the full backup automatically.
+
+## Sharing (teams)
+- Sign in with Google in **Settings → Sharing**, then create a team or join one with an invite link.
+- Each expense and fixed expense can be **Only me** (default, stays on the phone) or **Shared with <team>**.
+- Spare's **Team** tab shows the team's shared spending: totals, who spent, categories, shared fixed costs.
+- The team owner chooses which apps are shared (`team.scope`). New apps set `shareable: true` and use `ctx.cloud`.
+
+### One-time Firebase setup (free Spark plan)
+1. Create a Firebase project, enable **Authentication → Google**, and add `ashutosh-golwalkar.github.io` under **Authentication → Settings → Authorized domains**.
+2. Create a **Firestore** database (production mode).
+3. Register a **Web app** and put its config object in `core/firebase-config.js`.
+4. Paste `firestore.rules` into **Firestore → Rules** and **Publish**.
+
+Firebase loads only for people who sign in (`vendor/firebase-13.3.0.js`, bundled from the npm package).
 
 ## Releasing an update
 Commit to `main` and bump `VERSION` in `sw.js`. The installed app picks up the update the next time it opens online.

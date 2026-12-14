@@ -11,6 +11,7 @@ const I = {
   gear: svg('<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>'),
   prev: svg('<path d="M15 6l-6 6 6 6"/>'),
   next: svg('<path d="M9 6l6 6-6 6"/>'),
+  team: svg('<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.2c2.8.3 5 2.7 5 5.8"/>'),
 };
 const FTYPES = ['EMI', 'Loan', 'Rent', 'Insurance', 'Bills', 'Subscription', 'Other'];
 const DCATS = ['Food & dining', 'Groceries', 'Transport', 'Shopping', 'Bills & utilities', 'Health', 'Entertainment', 'Travel', 'Personal care', 'Other'];
@@ -21,10 +22,34 @@ const markMigrated = () => { try { localStorage.setItem(MIGRATED, '1'); } catch 
 const blank = () => ({ v: 1, cats: DCATS.map((n, i) => ({ id: 'c' + i, name: n })), fixed: [], months: {}, exp: [] });
 const isSpare = d => d && Array.isArray(d.exp) && Array.isArray(d.fixed) && d.months && typeof d.months === 'object';
 
-let S, ctx, ym = curYM(), selCat = null, lastView = 'month';
-const save = () => ctx.store.set('data', S);
+let S, ctx, ym = curYM(), selCat = null, lastView = 'month', cloudHooked = false;
+const save = () => { syncShared(); ctx.store.set('data', S); };
 const snap = () => JSON.stringify(S);
-const undoTo = js => () => { S = JSON.parse(js); save(); ctx.refresh(); };
+// After an undo, re-send every shared item (sets are idempotent), since the cloud may have changed meanwhile.
+const undoTo = js => () => { S = JSON.parse(js); S.synced = {}; S.syncTeam = null; save(); ctx.refresh(); };
+
+// ---------- sharing ----------
+// Items marked vis:'shared' are mirrored to the team; S.synced remembers what was last sent.
+const shareOn = () => !!ctx?.cloud?.sharing('spare');
+function syncShared() {
+  if (!shareOn()) return;
+  const key = ctx.cloud.teamKey();
+  if (S.syncTeam !== key) { S.synced = {}; S.syncTeam = key; }
+  S.synced ||= {};
+  const want = {};
+  for (const e of S.exp) if (e.vis === 'shared') want['exp:' + e.id] = { amt: e.amt, date: e.date, cat: catName(e.cat), note: e.note || '' };
+  for (const f of S.fixed) if (f.vis === 'shared') want['fixed:' + f.id] = { name: f.name, amt: f.amt, type: f.type, due: f.due || null };
+  for (const [k, d] of Object.entries(want)) { const sig = JSON.stringify(d); if (S.synced[k] !== sig) { const [kind, id] = k.split(':'); ctx.cloud.putItem('spare', kind, id, d); S.synced[k] = sig; } }
+  for (const k of Object.keys(S.synced)) if (!want[k]) { const [kind, id] = k.split(':'); ctx.cloud.removeItem('spare', kind, id); delete S.synced[k]; }
+}
+// Before replacing all Spare data (sample, erase, import), take my shared items out of the team.
+function unshareAll() { if (!shareOn()) return; for (const k of Object.keys(S.synced || {})) { const [kind, id] = k.split(':'); ctx.cloud.removeItem('spare', kind, id); } S.synced = {}; }
+const teamName = () => ctx.cloud.state.team?.name || 'team';
+const visPicker = cur => shareOn() ? `<span class="lbl">Who can see this</span><div class="chips sp-vis"><button type="button" class="chip" data-vis="private" aria-pressed="${cur !== 'shared'}">Only me</button><button type="button" class="chip" data-vis="shared" aria-pressed="${cur === 'shared'}">${I.team}Shared with ${esc(teamName())}</button></div>` : '';
+const readVis = root => root.querySelector('[data-vis][aria-pressed=true]')?.dataset.vis;
+const pickVis = (root, btn) => root.querySelectorAll('[data-vis]').forEach(c => c.setAttribute('aria-pressed', c === btn));
+const shTag = x => x.vis === 'shared' ? ' · <span class="sp-sh">Shared</span>' : '';
+let selVis = null;
 function commit(msg, before) { save(); ctx.refresh(); if (msg) ctx.toast(msg, before ? undoTo(before) : null); }
 
 // Past months keep the fixed list they had; the current and future months follow the live list.
@@ -86,7 +111,7 @@ function expRows(list, group) {
   for (const e of list) {
     if (group && e.date !== d) { d = e.date; out += `<div class="sp-day"><span>${esc(dayLabel(d))}</span><span class="num">${money(sum(list.filter(x => x.date === d)))}</span></div>`; }
     const cn = catName(e.cat);
-    out += `<button class="item" data-exp="${esc(e.id)}"><span class="dot">${initials(cn)}</span><span class="t"><b>${esc(e.note || cn)}</b><small>${esc(cn)}${group ? '' : ' · ' + esc(dayLabel(e.date, { day: 'numeric', month: 'short' }))}</small></span><span class="a num">${money(e.amt)}</span></button>`;
+    out += `<button class="item" data-exp="${esc(e.id)}"><span class="dot">${initials(cn)}</span><span class="t"><b>${esc(e.note || cn)}</b><small>${esc(cn)}${group ? '' : ' · ' + esc(dayLabel(e.date, { day: 'numeric', month: 'short' }))}${shTag(e)}</small></span><span class="a num">${money(e.amt)}</span></button>`;
   }
   return out;
 }
@@ -121,7 +146,8 @@ function vFixed() {
   const past = ym < curYM(), list = fixedFor(ym), up = past ? [] : upcoming();
   const order = past ? [...list].sort((a, b) => b.amt - a.amt)
     : [...up.map(x => x.f), ...list.filter(f => !f.due).sort((a, b) => b.amt - a.amt)];
-  const sub = f => {
+  const sub = f => sub0(f) + shTag(f);
+  const sub0 = f => {
     if (!f.due) return esc(f.type);
     if (past) return esc(f.type) + ' · due ' + ord(f.due);
     const n = nextDue(f);
@@ -145,6 +171,7 @@ function vAdd() {
       <div class="sp-amt"><span>₹</span><input id="spAmt" inputmode="decimal" placeholder="0" aria-label="Amount"></div>
       <span class="lbl">Category</span>
       <div class="chips" role="group" aria-label="Category">${S.cats.map(c => `<button type="button" class="chip" data-cat="${esc(c.id)}" aria-pressed="${c.id === selCat}">${esc(c.name)}</button>`).join('')}</div>
+      ${visPicker(selVis ?? S.lastVis)}
       <div class="two"><div><label class="lbl" for="spDate">Date</label><input class="fld" type="date" id="spDate" value="${dflt}"></div>
         <div><label class="lbl" for="spNote">Note</label><input class="fld" id="spNote" placeholder="Optional" maxlength="60"></div></div>
       <button class="btn wide" style="margin-top:16px">Add expense</button>
@@ -170,6 +197,47 @@ function vInsights() {
     <p class="note" style="margin:8px 0">* this month so far</p></div>`;
 }
 
+function vTeam() {
+  const c = ctx.cloud.state, head = `<div class="sp-strip">${mnav()}</div>`;
+  if (!c.configured) return head + `<div class="empty">Sharing isn’t switched on in this version of Life Bot yet.</div>`;
+  if (!c.user || !c.team) return head + `<section class="sp-hero"><p>Team</p><div class="big small">Spend together, see it together</div><p>Create a team, invite family or flatmates, and mark expenses as Shared. Everyone sees the combined view here.</p></section>
+    <div class="pad" style="margin-top:16px"><button class="btn wide" data-goto="#/settings">${c.loading ? 'Loading…' : c.user ? 'Create or join a team' : 'Sign in to get started'}</button></div>
+    <p class="note">Only items you mark Shared go to the team. Everything else stays private on your phone.</p>`;
+  if (!shareOn()) return head + `<div class="empty">Spare isn’t shared in ${esc(c.team.name)}. The team owner can turn it on in Settings.</div>`;
+  const all = ctx.cloud.items('spare'), exps = all.filter(i => i.kind === 'exp' && i.data?.date?.startsWith(ym)), fixed = all.filter(i => i.kind === 'fixed');
+  const amt = i => +i.data?.amt || 0, tot = exps.reduce((a, i) => a + amt(i), 0), ftot = fixed.reduce((a, i) => a + amt(i), 0);
+  const group = key => { const m = {}; for (const i of exps) m[key(i)] = (m[key(i)] || 0) + amt(i); return Object.entries(m).sort((a, b) => b[1] - a[1]); };
+  const bars = rows => { const mx = Math.max(...rows.map(r => r[1]), 1); return rows.map(([n, v]) => `<div class="sp-cbar"><div><span>${esc(n)}</span><span class="num">${money(v)} <small>${Math.round(v / (tot || 1) * 100)}%</small></span></div><i style="width:${Math.max(1, v / mx * 100)}%"></i></div>`).join(''); };
+  const who = i => ctx.cloud.memberName(i.by);
+  const members = c.team.members.map(u => `<span class="sp-av" title="${esc(c.team.memberInfo?.[u]?.name || '')}">${initials(c.team.memberInfo?.[u]?.name || '?')}</span>`).join('');
+  let list = '', d = '';
+  for (const i of [...exps].sort((a, b) => b.data.date.localeCompare(a.data.date) || amt(b) - amt(a))) {
+    if (i.data.date !== d) { d = i.data.date; list += `<div class="sp-day"><span>${esc(dayLabel(d))}</span><span class="num">${money(exps.filter(x => x.data.date === d).reduce((a, x) => a + amt(x), 0))}</span></div>`; }
+    list += `<button class="item" data-ti="${esc(i._id)}"><span class="dot">${initials(who(i))}</span><span class="t"><b>${esc(i.data.note || i.data.cat)}</b><small>${esc(i.data.cat)} · ${esc(who(i))}</small></span><span class="a num">${money(amt(i))}</span></button>`;
+  }
+  return head + `<section class="sp-hero"><p>${esc(c.team.name)} · ${esc(ymLabel(ym))}</p>
+      <div class="big num">${money(tot)}</div>
+      <p>spent together on ${exps.length} shared expense${exps.length === 1 ? '' : 's'}${ftot ? ' · plus ' + money(ftot) + ' a month in shared fixed costs' : ''}</p>
+      <div class="sp-avs">${members}<span>${c.online ? 'Synced' : 'Offline · will sync'}</span></div></section>
+    ${exps.length ? `<div class="sec"><h2>Who spent</h2></div><div class="list">${bars(group(who))}</div>
+      <div class="sec"><h2>By category</h2></div><div class="list">${bars(group(i => i.data.cat))}</div>` : `<div class="empty">No shared expenses in ${esc(ymLabel(ym))} yet.<br>When you add an expense, choose “Shared with ${esc(c.team.name)}”.</div>`}
+    ${fixed.length ? `<div class="sec"><h2>Shared fixed costs</h2><p class="sub">${money(ftot)} every month</p></div><div class="list">${[...fixed].sort((a, b) => amt(b) - amt(a)).map(i => `<button class="item" data-ti="${esc(i._id)}"><span class="dot">${i.data.due ? '<span class="sp-dd">' + i.data.due + '</span>' : initials(i.data.type || 'F')}</span><span class="t"><b>${esc(i.data.name)}</b><small>${esc(i.data.type || '')}${i.data.due ? ' · due ' + ord(i.data.due) : ''} · ${esc(who(i))}</small></span><span class="a num">${money(amt(i))}</span></button>`).join('')}</div>` : ''}
+    ${exps.length ? `<div class="sec"><h2>Shared expenses</h2></div><div class="list">${list}</div>` : ''}
+    <p class="note">Each person’s own expenses and income stay private. Tap your own items to edit them; others’ items are view-only.</p>`;
+}
+function teamItemSheet(docId) {
+  const i = ctx.cloud.state.items.find(x => x._id === docId); if (!i) return;
+  if (i.by === ctx.cloud.state.user?.uid) {
+    if (i.kind === 'exp') { const e = S.exp.find(x => x.id === i.id); if (e) return expSheet(e); }
+    if (i.kind === 'fixed') { const f = S.fixed.find(x => x.id === i.id); if (f) return fixedSheet(f); }
+  }
+  const d = i.data || {}, rows = i.kind === 'exp'
+    ? [['Amount', money(d.amt)], ['Date', dayLabel(d.date, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })], ['Category', d.cat], ['Added by', ctx.cloud.memberName(i.by)]]
+    : [['Every month', money(d.amt)], ['Type', d.type], ['Due', d.due ? ord(d.due) + ' of every month' : 'No due date'], ['Added by', ctx.cloud.memberName(i.by)]];
+  ctx.sheet.open(`<h3>${esc(d.note || d.name || d.cat)}</h3><div class="rows" style="margin:0">${rows.map(([a, b]) => `<div class="row"><span>${esc(a)}</span><span class="num">${esc(b)}</span></div>`).join('')}</div>
+    <p class="note" style="margin:12px 0 0">Only ${esc(ctx.cloud.memberName(i.by))} can change this.</p><div class="acts"><button class="btn ghost" data-close>Close</button></div>`);
+}
+
 function drawChart() {
   const el = document.getElementById('spChart'); if (!el) return;
   const W = el.clientWidth, H = 220; if (!W) return;
@@ -193,6 +261,7 @@ function fixedSheet(f) {
     <label class="lbl" for="fD">Due date each month (optional)</label>
     <select class="fld" id="fD"><option value="">No due date</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}"${f?.due === i + 1 ? ' selected' : ''}>${ord(i + 1)} of every month</option>`).join('')}</select>
     <p class="note" style="margin:6px 0 0">In shorter months, a 29th–31st due date falls on the last day.</p>
+    ${visPicker(f?.vis)}
     <div class="acts">${f ? '<button type="button" class="btn danger" id="fDel">Delete</button>' : '<button type="button" class="btn ghost" data-close>Cancel</button>'}<button class="btn">Save</button></div></form>`, p => {
     p.querySelector('#fxF').onsubmit = e => {
       e.preventDefault();
@@ -201,9 +270,11 @@ function fixedSheet(f) {
       const b = snap(); freezePast(); delete S.fresh;
       const item = f ? Object.assign(S.fixed.find(x => x.id === f.id), { name, amt, type }) : { id: uid(), name, amt, type };
       if (due) item.due = due; else delete item.due;
+      const v = readVis(p); if (v) item.vis = v;
       if (!f) S.fixed.push(item);
       ctx.sheet.close(); commit(f ? 'Updated' : 'Fixed expense added', b);
     };
+    p.onclick = ev => { const v = ev.target.closest('[data-vis]'); if (v) pickVis(p, v); };
     if (f) p.querySelector('#fDel').onclick = () => { const b = snap(); freezePast(); S.fixed = S.fixed.filter(x => x.id !== f.id); ctx.sheet.close(); commit('Removed ' + f.name, b); };
   });
 }
@@ -211,10 +282,13 @@ function expSheet(e) {
   ctx.sheet.open(`<h3>Edit expense</h3><form id="eF"><label class="lbl" for="eA">Amount</label><input class="fld" id="eA" inputmode="decimal" value="${e.amt}">
     <label class="lbl" for="eC">Category</label><select class="fld" id="eC">${S.cats.map(c => `<option value="${esc(c.id)}"${c.id === e.cat ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
     <div class="two"><div><label class="lbl" for="eD">Date</label><input class="fld" type="date" id="eD" value="${esc(e.date)}"></div><div><label class="lbl" for="eN">Note</label><input class="fld" id="eN" maxlength="60" value="${esc(e.note)}"></div></div>
+    ${visPicker(e.vis)}
     <div class="acts"><button type="button" class="btn danger" id="eDel">Delete</button><button class="btn">Save</button></div></form>`, p => {
+    p.onclick = ev => { const v = ev.target.closest('[data-vis]'); if (v) pickVis(p, v); };
     p.querySelector('#eF').onsubmit = ev => {
       ev.preventDefault(); const amt = num(p.querySelector('#eA').value), date = p.querySelector('#eD').value; if (!amt || !date) return;
-      const b = snap(); Object.assign(S.exp.find(x => x.id === e.id), { amt, date, cat: p.querySelector('#eC').value, note: p.querySelector('#eN').value.trim() });
+      const b = snap(), item = Object.assign(S.exp.find(x => x.id === e.id), { amt, date, cat: p.querySelector('#eC').value, note: p.querySelector('#eN').value.trim() });
+      const v = readVis(p); if (v) item.vis = v;
       freezePast(); ctx.sheet.close(); commit('Expense updated', b);
     };
     p.querySelector('#eDel').onclick = () => { const b = snap(); S.exp = S.exp.filter(x => x.id !== e.id); ctx.sheet.close(); commit('Expense deleted', b); };
@@ -243,23 +317,26 @@ function settingsSheet() {
       if (S.cats.some(c => c.name.toLowerCase() === n.toLowerCase())) return ctx.toast('Already have ' + n);
       S.cats.push({ id: uid(), name: n }); commit('Added ' + n); settingsSheet();
     };
-    p.querySelector('#sOld')?.addEventListener('click', () => ctx.sheet.confirm('Import from old Spare?', 'Replaces the Spare data in Life Bot with the data from the old app. You can undo right after.', 'Import', () => { const b = snap(); S = normalize(readOld()); delete S.sample; freezePast(); commit('Imported from old Spare app', b); }));
-    p.querySelector('#sSample').onclick = () => ctx.sheet.confirm('Load sample data?', 'Replaces your Spare data. You can undo right after.', 'Load sample', () => { const b = snap(); S = sample(); commit('Sample data loaded', b); });
-    p.querySelector('#sClear').onclick = () => ctx.sheet.confirm('Erase Spare data?', 'Fixed expenses, income and every expense will be deleted.', 'Erase', () => { const b = snap(); S = blank(); S.fresh = true; commit('Spare data erased', b); });
+    p.querySelector('#sOld')?.addEventListener('click', () => ctx.sheet.confirm('Import from old Spare?', 'Replaces the Spare data in Life Bot with the data from the old app. You can undo right after.', 'Import', () => { const b = snap(); unshareAll(); S = normalize(readOld()); delete S.sample; freezePast(); commit('Imported from old Spare app', b); }));
+    p.querySelector('#sSample').onclick = () => ctx.sheet.confirm('Load sample data?', 'Replaces your Spare data. You can undo right after.', 'Load sample', () => { const b = snap(); unshareAll(); S = sample(); commit('Sample data loaded', b); });
+    p.querySelector('#sClear').onclick = () => ctx.sheet.confirm('Erase Spare data?', 'Fixed expenses, income and every expense will be deleted, and anything you shared is removed from your team.', 'Erase', () => { const b = snap(); unshareAll(); S = blank(); S.fresh = true; commit('Spare data erased', b); });
   });
 }
 
 // ---------- events ----------
 function bind(el) {
   el.onclick = e => {
-    const x = e.target.closest('[data-exp],[data-fx],[data-go],[data-cat],[data-m],[data-do]'); if (!x) return;
-    if (x.dataset.m) { ym = ymAdd(ym, +x.dataset.m); ctx.refresh(); }
+    const x = e.target.closest('[data-exp],[data-fx],[data-go],[data-cat],[data-m],[data-do],[data-vis],[data-ti],[data-goto]'); if (!x) return;
+    if (x.dataset.vis) { selVis = x.dataset.vis; pickVis(el, x); }
+    else if (x.dataset.ti) teamItemSheet(x.dataset.ti);
+    else if (x.dataset.goto) ctx.go(x.dataset.goto);
+    else if (x.dataset.m) { ym = ymAdd(ym, +x.dataset.m); ctx.refresh(); }
     else if (x.dataset.exp) expSheet(S.exp.find(v => v.id === x.dataset.exp));
     else if (x.dataset.fx) fixedSheet(S.fixed.find(v => v.id === x.dataset.fx));
     else if (x.dataset.go) ctx.go('#/spare/' + x.dataset.go);
     else if (x.dataset.cat) { selCat = x.dataset.cat; el.querySelectorAll('[data-cat]').forEach(c => c.setAttribute('aria-pressed', c.dataset.cat === selCat)); }
     else if (x.dataset.do === 'newFixed') fixedSheet(null);
-    else if (x.dataset.do === 'fresh') { const b = snap(); S = blank(); S.fresh = true; commit('Cleared · add your fixed costs to begin', b); ctx.go('#/spare/fixed'); }
+    else if (x.dataset.do === 'fresh') { const b = snap(); unshareAll(); S = blank(); S.fresh = true; commit('Cleared · add your fixed costs to begin', b); ctx.go('#/spare/fixed'); }
   };
   el.onchange = e => {
     if (e.target.id !== 'spIncome') return;
@@ -271,11 +348,13 @@ function bind(el) {
     const amt = num(el.querySelector('#spAmt').value), date = el.querySelector('#spDate').value;
     if (!amt) { el.querySelector('#spAmt').focus(); return ctx.toast('Enter an amount'); }
     if (!date) return ctx.toast('Pick a date');
-    const id = uid(), cat = selCat;
-    S.exp.push({ id, date, amt, cat, note: el.querySelector('#spNote').value.trim(), ts: Date.now() }); delete S.fresh; freezePast();
+    const id = uid(), cat = selCat, vis = shareOn() ? readVis(el) || 'private' : undefined;
+    const item = { id, date, amt, cat, note: el.querySelector('#spNote').value.trim(), ts: Date.now() };
+    if (vis) { item.vis = vis; S.lastVis = vis; selVis = null; }
+    S.exp.push(item); delete S.fresh; freezePast();
     if (date.slice(0, 7) !== ym) ym = date.slice(0, 7);
     save(); ctx.refresh();
-    ctx.toast(money(amt) + ' · ' + catName(cat), () => { S.exp = S.exp.filter(v => v.id !== id); save(); ctx.refresh(); });
+    ctx.toast(money(amt) + ' · ' + catName(cat) + (vis === 'shared' ? ' · Shared' : ''), () => { S.exp = S.exp.filter(v => v.id !== id); save(); ctx.refresh(); });
   };
 }
 
@@ -290,7 +369,9 @@ export default {
     { id: 'fixed', label: 'Fixed', icon: I.fixed },
     { id: 'add', label: 'Add', icon: I.add, primary: true },
     { id: 'insights', label: 'Insights', icon: I.insights },
+    { id: 'team', label: 'Team', icon: I.team },
   ],
+  shareable: true,
 
   async init(c) {
     ctx = c;
@@ -301,13 +382,22 @@ export default {
       else { d = blank(); d.fresh = true; }
     }
     S = normalize(d); freezePast(); save(); markMigrated();
+    if (!cloudHooked) {
+      cloudHooked = true;
+      ctx.cloud.onChange(() => {
+        if (!S) return;
+        const before = JSON.stringify(S.synced || {}) + S.syncTeam; syncShared();
+        if (JSON.stringify(S.synced || {}) + S.syncTeam !== before) ctx.store.set('data', S);
+        if (ctx.route.app === 'spare' && lastView === 'team' && !ctx.sheet.isOpen) ctx.refresh();
+      });
+    }
   },
 
   actions: () => [{ id: 'sp-settings', label: 'Spare settings', icon: I.gear, onClick: settingsSheet }],
 
   render(view, el) {
     lastView = view;
-    el.innerHTML = { month: vMonth, fixed: vFixed, add: vAdd, insights: vInsights }[view]();
+    el.innerHTML = { month: vMonth, fixed: vFixed, add: vAdd, insights: vInsights, team: vTeam }[view]();
     bind(el);
     if (view === 'insights') requestAnimationFrame(drawChart);
   },
@@ -315,6 +405,7 @@ export default {
   summary() {
     const k = curYM(), s = stats(k), dl = daysIn(k) - +today().slice(8) + 1;
     const quick = [{ label: '+ Add expense', href: '#/spare/add' }, { label: 'Insights', href: '#/spare/insights' }];
+    if (shareOn()) quick.push({ label: 'Team', href: '#/spare/team' });
     const nx = upcoming()[0];
     const note = nx && nx.n.days <= 7 ? 'Next due ' + whenText(nx.n).split(' · ')[0] + ': ' + nx.f.name + ' · ' + money(nx.f.amt) : '';
     if (!s.income) return { label: ymLabel(k, 1), value: s.spent ? money(s.spent) + ' spent' : 'Set up your month', sub: S.fixed.length ? 'Add this month’s income to see what’s spare' : 'Add fixed costs and income to begin', note, quick };
