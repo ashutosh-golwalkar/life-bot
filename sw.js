@@ -1,6 +1,6 @@
 // Life Bot offline support.
 // Bump VERSION on every release, and add any new app files to SHELL.
-const VERSION = 'lifebot-v4';
+const VERSION = 'lifebot-v5';
 const SHELL = [
   './', './index.html', './manifest.json',
   './core/app.js', './core/ui.js', './core/store.js', './core/styles.css', './core/cloud.js', './core/firebase-config.js',

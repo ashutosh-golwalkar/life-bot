@@ -4,7 +4,7 @@ import { openStore, scoped, dumpAll, replaceAll, storeMode, isPersisted } from '
 import { $, esc, toast, sheet, today, initials } from './ui.js';
 import * as cloud from './cloud.js';
 
-const VERSION = '2.2.0';
+const VERSION = '2.2.1';
 const main = $('#main'), tabsEl = $('#tabs'), drawer = $('#drawer');
 const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -128,7 +128,10 @@ function sharingHTML() {
   if (!c.user) return head + `<div class="set">${pending ? '<p><b>You’ve been invited to a team.</b> Sign in to join it.</p>' : ''}
       <button class="btn wide" id="cSign" ${c.loading ? 'disabled' : ''}>${c.loading ? 'Loading…' : 'Sign in with Google'}</button>${err}</div>`;
   const acct = `<div class="set"><div class="row" style="border:0;padding:0"><span><b style="color:var(--ink);font-weight:600">${esc(c.user.name)}</b><br><small>${esc(c.user.email)}</small></span><button class="lnk" id="cOut">Sign out</button></div></div>`;
-  if (!c.team) return head + acct + `
+  const when = t => { const ms = cloud.ts(t.created); return ms ? 'created ' + new Date(ms).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''; };
+  const teamRow = (t, open) => `<div class="item" style="min-height:56px"><span class="dot">${initials(t.name)}</span><span class="t"><b>${esc(t.name)}</b><small>${t.members.length} member${t.members.length > 1 ? 's' : ''}${t.owner === c.user.uid ? ' · you own it' : ''}${when(t) ? ' · ' + esc(when(t)) : ''}</small></span>${open ? `<button class="lnk" data-open="${esc(t.id)}">Open</button>` : ''}${t.owner === c.user.uid ? `<button class="lnk" data-tdel="${esc(t.id)}" style="color:var(--red)">Delete</button>` : ''}</div>`;
+  if (!c.team) return head + acct + (c.myTeams.length ? `
+    <div class="set"><h3>Your teams</h3><p>${c.myTeams.length > 1 ? 'You’re in more than one team. Open the one you want to use, and delete any you don’t need.' : 'Open your team to start sharing again.'}</p>${c.myTeams.map(t => teamRow(t, true)).join('')}</div>` : '') + `
     <div class="set"><h3>Create a team</h3><p>You’ll get a link to invite others.</p>
       <form class="two" id="cCreate"><input class="fld" id="tName" maxlength="40" placeholder="e.g. Home"><button class="btn">Create</button></form></div>
     <div class="set"><h3>Join a team</h3><p>Paste the invite link or code you were sent.</p>
@@ -145,13 +148,15 @@ function sharingHTML() {
       ${owner ? '<button class="lnk" id="cNew">Make a new link (the old one stops working)</button>' : ''}</div>
     <div class="set"><h3>Apps shared with this team</h3><p>${owner ? 'Choose which apps can share items with the team.' : 'Only the team owner can change this.'}</p>
       <div class="chips">${shareable.map(a => `<button class="chip" data-scope="${esc(a.id)}" aria-pressed="${(t.scope || []).includes(a.id)}" ${owner ? '' : 'disabled'}>${esc(a.name)}</button>`).join('')}</div></div>
+    ${c.myTeams.filter(x => x.id !== t.id).length ? `<div class="set"><h3>Your other teams</h3><p>Only one team is active at a time. Open another to switch, or delete ones you don’t need.</p>${c.myTeams.filter(x => x.id !== t.id).map(x => teamRow(x, true)).join('')}</div>` : ''}
     <div class="set">${owner ? '<button class="btn danger" id="cDel">Delete team</button><p style="margin:8px 0 0">Removes the team and everything shared in it for all members. Each person’s private data stays on their phone.</p>' : '<button class="btn danger" id="cLeave">Leave team</button><p style="margin:8px 0 0">Your shared items are removed from the team. They stay on your phone.</p>'}${err}</div>`;
 }
 
-let lastShare = '';
+let lastShare = '', teamsAt = 0;
 async function renderSettings() {
   const keep = ['tName', 'jCode', 'rPaste'].map(id => [id, $('#' + id)?.value]).filter(([, v]) => v);
   const where = { idb: 'Saved in this browser’s database on this phone.', local: 'Saved in this browser’s basic storage on this phone.', memory: 'This browser isn’t letting Life Bot save. Data will be lost when you close it, so download a backup.' }[storeMode()];
+  if (cloud.state.user && Date.now() - teamsAt > 15000) { teamsAt = Date.now(); cloud.refreshMyTeams(); }
   lastShare = sharingHTML();
   main.innerHTML = lastShare + `
     <div class="sec"><h2>Your data</h2><p class="sub">Private data never leaves your phone unless you export it.</p></div>
@@ -182,12 +187,14 @@ async function renderSettings() {
     if (id === 'cRename') sheet.open(`<h3>Rename team</h3><form id="rnF"><input class="fld" id="rnN" maxlength="40" value="${esc(cloud.state.team.name)}"><div class="acts"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Save</button></div></form>`, p => { p.querySelector('#rnF').onsubmit = ev => { ev.preventDefault(); const n = p.querySelector('#rnN').value; sheet.close(); cloud.renameTeam(n); }; });
     if (b.dataset.rm) { const uid = b.dataset.rm, n = cloud.state.team.memberInfo?.[uid]?.name || 'this member'; sheet.confirm('Remove ' + n + '?', 'They leave the team and the items they shared are removed from it.', 'Remove', () => cloud.removeMember(uid).then(() => toast(n + ' removed'))); }
     if (b.dataset.scope) { const sc = new Set(cloud.state.team.scope || []); sc.has(b.dataset.scope) ? sc.delete(b.dataset.scope) : sc.add(b.dataset.scope); cloud.setScope([...sc]); }
+    if (b.dataset.open) busy(b, async () => { await cloud.switchTeam(b.dataset.open); toast('Switched team'); });
+    if (b.dataset.tdel) { const t = cloud.state.myTeams.find(x => x.id === b.dataset.tdel); if (t) sheet.confirm('Delete ' + t.name + '?', 'This team and everything shared in it are removed for all its members.', 'Delete team', () => cloud.deleteTeam(t.id).then(() => toast(t.name + ' deleted'))); }
     if (id === 'cLeave') sheet.confirm('Leave ' + cloud.state.team.name + '?', 'Your shared items are removed from the team. They stay on your phone as private.', 'Leave team', () => cloud.leaveTeam().then(() => toast('You left the team')));
     if (id === 'cDel') sheet.confirm('Delete ' + cloud.state.team.name + '?', 'Everything shared in this team is removed for all members. Private data on each phone isn’t touched.', 'Delete team', () => cloud.deleteTeam().then(() => toast('Team deleted')));
   };
   main.onsubmit = async e => {
     e.preventDefault(); const btn = e.target.querySelector('button');
-    if (e.target.id === 'cCreate') busy(btn, async () => { await cloud.createTeam($('#tName').value || 'Home', apps.filter(a => a.shareable).map(a => a.id)); toast('Team created. Now invite people.'); });
+    if (e.target.id === 'cCreate') busy(btn, async () => { await cloud.createTeam($('#tName').value || 'Home', apps.filter(a => a.shareable).map(a => a.id)); toast('Team created. Now invite people.'); cloud.refreshMyTeams(); });
     if (e.target.id === 'cJoin') busy(btn, async () => { const n = await cloud.joinTeam($('#jCode').value); sessionStorage.removeItem('lifebot.join'); toast('You joined ' + n); });
   };
   main.onchange = e => { if (e.target.id === 'rFile' && e.target.files[0]) e.target.files[0].text().then(restoreText); };

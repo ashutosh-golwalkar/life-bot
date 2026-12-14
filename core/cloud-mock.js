@@ -43,7 +43,10 @@ const B = {
   async update(p, d) { await tick(); write('update', p, d); save(); notify(p); },
   async del(p) { await tick(); write('del', p); save(); notify(p); },
   async batch(ops) { await tick(); for (const [o, p, d] of ops) write(o, p, d); save(); ops.forEach(([, p]) => notify(p)); },
-  watchDoc(p, cb) { if (!docSubs.has(p)) docSubs.set(p, new Set()); docSubs.get(p).add(cb); setTimeout(() => cb(clone(db[p])), 10); return () => docSubs.get(p).delete(cb); },
+  watchDoc(p, cb, err) {
+    if (window.__mockFailTeam && /^teams\/[^/]+$/.test(p)) { window.__mockFailTeam = false; setTimeout(() => err?.(Object.assign(new Error('denied'), { code: 'permission-denied' })), 5); return () => {}; } if (!docSubs.has(p)) docSubs.set(p, new Set()); docSubs.get(p).add(cb); setTimeout(() => cb(clone(db[p])), 10); return () => docSubs.get(p).delete(cb); },
+  async findTeams(uid) { await tick(); return Object.keys(db).filter(k => /^teams\/[^/]+$/.test(k) && (db[k].members || []).includes(uid)).map(k => ({ id: k.split('/')[1], ...clone(db[k]) })); },
+  async listCol(p) { await tick(); return listCol(p); },
   watchCol(p, cb) { if (!colSubs.has(p)) colSubs.set(p, new Set()); colSubs.get(p).add(cb); setTimeout(() => cb(listCol(p)), 10); return () => colSubs.get(p).delete(cb); },
 };
 
@@ -58,6 +61,8 @@ window.__mock = {
     const t = Object.keys(db).find(k => /^teams\/[^/]+$/.test(k)); if (!t) return;
     const p = t + '/items/' + app + '_' + kind + '_' + id; db[p] = { app, kind, id, data, by: uid, byName: name, updated: Date.now() }; save(); notify(p);
   },
+  set(p, d) { db[p] = d; save(); notify(p); },
+  failNextTeamListen() { window.__mockFailTeam = true; },
   reset() { db = {}; save(); localStorage.removeItem(KEY + '.user'); },
 };
 export default B;

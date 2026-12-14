@@ -13,7 +13,7 @@ const FLAG = 'lifebot.cloud';            // remembers that this phone signed in 
 const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
 const useMock = isLocal && (new URLSearchParams(location.search).has('mock') || localStorage.getItem('lifebot.mock') === '1');
 
-export const state = { configured: !!config || useMock, loading: false, user: null, team: null, items: [], error: '', online: navigator.onLine };
+export const state = { configured: !!config || useMock, loading: false, user: null, team: null, items: [], myTeams: [], error: '', online: navigator.onLine };
 const subs = new Set();
 const emit = () => subs.forEach(f => { try { f(state); } catch (e) { console.error(e); } });
 export const onChange = f => { subs.add(f); return () => subs.delete(f); };
@@ -57,7 +57,14 @@ async function firebaseBackend() {
     update: (p, d) => fb.updateDoc(ref(p), conv(d)),
     del: p => fb.deleteDoc(ref(p)),
     batch: async ops => { const b = fb.writeBatch(db); for (const [op, p, d] of ops) op === 'del' ? b.delete(ref(p)) : op === 'update' ? b.update(ref(p), conv(d)) : b.set(ref(p), conv(d)); await b.commit(); },
-    watchDoc: (p, cb, err) => fb.onSnapshot(ref(p), s => cb(s.exists() ? s.data() : null), err),
+    // Only report what the server has confirmed: skip local pending writes and cache-only "missing" results,
+    // so a just-created team isn't treated as gone before the server has saved it.
+    watchDoc: (p, cb, err) => fb.onSnapshot(ref(p), { includeMetadataChanges: true }, s => {
+      if (s.metadata.hasPendingWrites || (!s.exists() && s.metadata.fromCache)) return;
+      cb(s.exists() ? s.data() : null);
+    }, err),
+    findTeams: async uid => (await fb.getDocs(fb.query(fb.collection(db, 'teams'), fb.where('members', 'array-contains', uid)))).docs.map(d => ({ id: d.id, ...d.data() })),
+    listCol: async p => (await fb.getDocs(fb.collection(db, p))).docs.map(d => ({ _id: d.id, ...d.data() })),
     watchCol: (p, cb, err) => fb.onSnapshot(fb.collection(db, p), s => cb(s.docs.map(d => ({ _id: d.id, ...d.data() }))), err),
   };
 }
@@ -81,21 +88,46 @@ export function start() {
 }
 export const wasSignedIn = () => { try { return localStorage.getItem(FLAG) === '1'; } catch (e) { return false; } };
 
-function stopTeam() { unTeam?.(); unItems?.(); unTeam = unItems = null; }
-let watchedTeam = null;
+function stopTeam() { unTeam?.(); unItems?.(); unTeam = unItems = null; clearTimeout(retryT); }
+let watchedTeam = null, retryT = null, tries = 0;
+
+// Watch users/{uid}.teamId, then that team and its items. A refused or failed listen is retried;
+// the link to a team is only dropped when the server confirms the team is gone or you're not a member.
 function watchMyTeam() {
   unUser2?.();
   unUser2 = B.watchDoc('users/' + state.user.uid, u => {
     const id = u?.teamId || null;
-    if (id === watchedTeam) return;
-    stopTeam(); watchedTeam = id; state.team = null; state.items = [];
-    if (!id) { emit(); return; }
-    unTeam = B.watchDoc('teams/' + id, t => {
-      if (!t || !t.members?.includes(state.user.uid)) { state.team = null; state.items = []; stopTeam(); watchedTeam = null; B.set('users/' + state.user.uid, { teamId: null }, true).catch(() => {}); emit(); return; }
-      state.team = { id, ...t }; emit();
-    }, () => { state.team = null; stopTeam(); watchedTeam = null; B.set('users/' + state.user.uid, { teamId: null }, true).catch(() => {}); emit(); });
-    unItems = B.watchCol('teams/' + id + '/items', list => { state.items = list; emit(); }, e => console.warn('items', e));
+    if (id === watchedTeam && (unTeam || !id)) return;
+    stopTeam(); watchedTeam = id; state.team = null; state.items = []; tries = 0;
+    if (!id) { emit(); refreshMyTeams(true); return; }
+    attachTeam(id);
   }, e => console.warn('user', e));
+}
+function attachTeam(id) {
+  const retry = () => { stopTeam(); if (watchedTeam !== id || tries > 6) return; tries++; retryT = setTimeout(() => attachTeam(id), Math.min(1000 * 2 ** tries, 30000)); };
+  unTeam = B.watchDoc('teams/' + id, t => {
+    if (watchedTeam !== id) return;
+    if (!t || !t.members?.includes(state.user.uid)) { // confirmed by the server: team deleted or you were removed
+      stopTeam(); watchedTeam = null; state.team = null; state.items = [];
+      B.set('users/' + state.user.uid, { teamId: null }, true).catch(() => {}); emit(); return;
+    }
+    tries = 0; state.team = { id, ...t }; emit();
+  }, e => { console.warn('team', e); retry(); });
+  unItems = B.watchCol('teams/' + id + '/items', list => { state.items = list; emit(); }, e => { console.warn('items', e); retry(); });
+}
+
+// Teams you belong to (normally one). Used to recover the link and to stop duplicate names.
+export async function refreshMyTeams(autoPick) {
+  if (!state.user || !B?.findTeams) return state.myTeams;
+  try { state.myTeams = (await B.findTeams(state.user.uid)).sort((a, b) => ts(b.created) - ts(a.created)); } catch (e) { console.warn('teams', e); return state.myTeams; }
+  if (autoPick && !state.team && !watchedTeam && state.myTeams.length === 1) await switchTeam(state.myTeams[0].id);
+  emit(); return state.myTeams;
+}
+export const ts = v => (v?.toMillis ? v.toMillis() : typeof v === 'number' ? v : v?.seconds ? v.seconds * 1000 : 0);
+export async function switchTeam(id) {
+  if (!state.myTeams.some(t => t.id === id)) return;
+  state.error = '';
+  try { await B.set('users/' + state.user.uid, { teamId: id }, true); } catch (e) { fail(e); }
 }
 
 // ---------- account ----------
@@ -114,13 +146,19 @@ export const inviteLink = () => state.team ? location.origin + location.pathname
 
 export async function createTeam(name, scope) {
   state.error = '';
+  name = name.trim().slice(0, 40) || 'Home';
   const id = rnd(16), code = rnd(10), uid = state.user.uid;
+  await refreshMyTeams();
+  if (state.team) return fail(new Error('has-team'), 'You’re already in ' + state.team.name + '. Leave it before creating another team.');
+  const same = state.myTeams.find(t => t.name.trim().toLowerCase() === name.toLowerCase());
+  if (same) return fail(new Error('dup'), 'You already have a team called “' + same.name + '”. Open it below instead, or pick another name.');
   try {
+    // Save the team first, then point your account at it, so the team exists on the server before it's watched.
     await B.batch([
-      ['set', 'teams/' + id, { name: name.trim().slice(0, 40) || 'My team', owner: uid, members: [uid], memberInfo: { [uid]: me() }, scope, inviteCode: code, created: op.now() }],
-      ['set', 'invites/' + code, { teamId: id, name: name.trim().slice(0, 40) || 'My team' }],
-      ['set', 'users/' + uid, { teamId: id }],
+      ['set', 'teams/' + id, { name, owner: uid, members: [uid], memberInfo: { [uid]: me() }, scope, inviteCode: code, created: op.now() }],
+      ['set', 'invites/' + code, { teamId: id, name }],
     ]);
+    await B.set('users/' + uid, { teamId: id }, true);
   } catch (e) { fail(e); }
 }
 export async function joinTeam(code) {
@@ -136,9 +174,9 @@ export async function joinTeam(code) {
   } catch (e) { fail(e); }
   return inv.name;
 }
-async function deleteItemsBy(uid) {
-  const mine = state.items.filter(i => !uid || i.by === uid);
-  for (let i = 0; i < mine.length; i += 400) await B.batch(mine.slice(i, i + 400).map(x => ['del', 'teams/' + state.team.id + '/items/' + x._id]));
+async function deleteItemsBy(uid, teamId = state.team?.id, list = state.items) {
+  const mine = list.filter(i => !uid || i.by === uid);
+  for (let i = 0; i < mine.length; i += 400) await B.batch(mine.slice(i, i + 400).map(x => ['del', 'teams/' + teamId + '/items/' + x._id]));
 }
 export async function leaveTeam() {
   if (!state.team) return; const uid = state.user.uid, t = state.team;
@@ -156,11 +194,18 @@ export async function removeMember(uid) {
     await B.update('teams/' + state.team.id, { members: op.remove(uid), ['memberInfo.' + uid]: op.del() });
   } catch (e) { fail(e); }
 }
-export async function deleteTeam() {
-  if (!isOwner()) return; const t = state.team;
+export async function deleteTeam(teamId) {
+  state.error = '';
+  const t = teamId && teamId !== state.team?.id ? state.myTeams.find(x => x.id === teamId) : state.team;
+  if (!t || t.owner !== state.user?.uid) return;
+  const current = t.id === state.team?.id;
   try {
-    await deleteItemsBy(null);
-    await B.batch([['del', 'invites/' + t.inviteCode], ['del', 'teams/' + t.id], ['set', 'users/' + state.user.uid, { teamId: null }]]);
+    const list = current ? state.items : B.listCol ? await B.listCol('teams/' + t.id + '/items') : [];
+    await deleteItemsBy(null, t.id, list);
+    const ops = [['del', 'invites/' + t.inviteCode], ['del', 'teams/' + t.id]];
+    if (current) ops.push(['set', 'users/' + state.user.uid, { teamId: null }]);
+    await B.batch(ops);
+    state.myTeams = state.myTeams.filter(x => x.id !== t.id); emit();
   } catch (e) { fail(e); }
 }
 export async function newInvite() {
