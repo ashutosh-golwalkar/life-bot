@@ -1,0 +1,49 @@
+name: Deploy Life Bot
+
+# Publishes the site to GitHub Pages, filling in the Firebase API key from the
+# FIREBASE_API_KEY repository secret (Settings → Secrets and variables → Actions).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Insert Firebase API key from secret
+        env:
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+        run: |
+          if [ -z "$FIREBASE_API_KEY" ]; then
+            echo "::error::Missing secret FIREBASE_API_KEY. Add it under Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+          sed -i "s|__FIREBASE_API_KEY__|${FIREBASE_API_KEY}|" core/firebase-config.js
+          if grep -q "__FIREBASE_API_KEY__" core/firebase-config.js; then
+            echo "::error::Placeholder was not replaced."
+            exit 1
+          fi
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

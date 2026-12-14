@@ -13,7 +13,8 @@ One installable app for running your life. Each tool is a small app inside Life 
 Open the live link in Chrome, then tap **Install app** on the home screen banner (or Chrome ⋮ → **Add to Home screen → Install**).
 
 ## Hosting
-GitHub Pages: Settings → Pages → Source **Deploy from a branch** → **main**, **/ (root)** → Save.
+GitHub Pages, deployed by GitHub Actions (`.github/workflows/deploy.yml`) on every push to `main`.
+Settings → Pages → Source: **GitHub Actions**. Needs the **FIREBASE_API_KEY** secret.
 
 ## Project layout
 ```
@@ -49,13 +50,13 @@ The app gets its own storage (`ctx.store.get/set`), and shows up in the side men
 ### One-time Firebase setup (free Spark plan)
 1. Create a Firebase project, enable **Authentication → Google**, and add `ashutosh-golwalkar.github.io` under **Authentication → Settings → Authorized domains**.
 2. Create a **Firestore** database (production mode).
-3. Register a **Web app** and put its config object in `core/firebase-config.js`.
+3. Register a **Web app**. Put its non-secret values in `core/firebase-config.js`, and its `apiKey` in the repository secret **FIREBASE_API_KEY** (Settings → Secrets and variables → Actions). The key is never committed: `.github/workflows/deploy.yml` writes it in at deploy time.
 4. Paste `firestore.rules` into **Firestore → Rules** and **Publish**.
 
 Firebase loads only for people who sign in (`vendor/firebase-13.3.0.js`, bundled from the npm package).
 
 ## Releasing an update
-Commit to `main` and bump `VERSION` in `sw.js`. The installed app picks up the update the next time it opens online.
+Commit to `main` (the deploy workflow publishes it) and bump `VERSION` in `sw.js`. The installed app picks up the update the next time it opens online.
 
 ## Your data
 - Saved in the browser's IndexedDB for `ashutosh-golwalkar.github.io`, never uploaded.
