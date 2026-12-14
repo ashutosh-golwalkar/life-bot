@@ -4,7 +4,7 @@ import { openStore, scoped, dumpAll, replaceAll, storeMode, isPersisted } from '
 import { $, esc, toast, sheet, today, initials } from './ui.js';
 import * as cloud from './cloud.js';
 
-const VERSION = '2.4.0';
+const VERSION = '2.4.1';
 const main = $('#main'), tabsEl = $('#tabs'), drawer = $('#drawer');
 const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -238,6 +238,14 @@ async function boot() {
   if (cloud.state.configured && (cloud.wasSignedIn() || sessionStorage.getItem('lifebot.join'))) cloud.start().catch(() => {});
   cloud.onChange(() => { if (route.app === 'settings' && !sheet.isOpen && sharingHTML() !== lastShare) render(true); });
   render();
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    // When a new version takes over, reload once so the new code runs straight away.
+    const hadController = !!navigator.serviceWorker.controller; let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+      // check for updates whenever the app comes back to the foreground
+      addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    }).catch(() => {});
+  }
 }
 boot();

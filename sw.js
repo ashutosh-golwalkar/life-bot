@@ -1,6 +1,6 @@
 // Life Bot offline support.
 // Bump VERSION on every release, and add any new app files to SHELL.
-const VERSION = 'lifebot-v7';
+const VERSION = 'lifebot-v8';
 const SHELL = [
   './', './index.html', './manifest.json',
   './core/app.js', './core/ui.js', './core/store.js', './core/styles.css', './core/cloud.js', './core/firebase-config.js',
@@ -35,8 +35,10 @@ self.addEventListener('fetch', e => {
   }
 
   // Our own files: network first so updates arrive, cache when offline.
+  // cache: 'no-cache' makes the browser check with GitHub every time instead of reusing a copy
+  // from its own HTTP cache (GitHub Pages lets browsers keep files for 10 minutes).
   if (url.origin === self.location.origin && url.pathname.startsWith(new URL(self.registration.scope).pathname)) {
-    e.respondWith(fetch(req).then(res => {
+    e.respondWith(fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(res => {
       if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); }
       return res;
     }).catch(() => caches.match(req, { ignoreSearch: true }).then(hit => hit || caches.match('./index.html'))));
