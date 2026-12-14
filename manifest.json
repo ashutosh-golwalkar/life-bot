@@ -1,0 +1,22 @@
+{
+  "name": "Life Bot",
+  "short_name": "Life Bot",
+  "description": "One app for running your life: budget and expenses today, more apps soon. Works offline, data stays on your phone.",
+  "id": "./",
+  "start_url": "./#/",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b5d63",
+  "theme_color": "#0b5d63",
+  "categories": ["finance", "productivity", "lifestyle"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Add expense", "url": "./#/spare/add", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Spare insights", "url": "./#/spare/insights", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
