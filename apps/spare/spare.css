@@ -50,3 +50,4 @@
 .sp-seg button{min-height:40px;border:0;border-radius:20px;background:none;font-weight:600;color:var(--mute)}
 .sp-seg button[aria-pressed=true]{background:var(--teal);color:var(--on-teal)}
 .sp-form.in .sp-amt span,.sp-form.in .sp-amt input{color:var(--teal)}
+.sp-hbtn{background:#fff;color:#0b5d63;margin:14px 0 6px}

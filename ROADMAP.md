@@ -10,6 +10,7 @@ What's live, what's next, and what's parked for later. Update this file whenever
 | 2.1 | Spare: optional **monthly due date** on fixed expenses, "Next due" banner, items ordered by due date, next payment shown on the Home card |
 | 2.2 | **Sharing**: Google sign-in, teams with invite links, apps shared per team (scope list), Spare items marked Only me / Shared, Spare **Team** view. Firebase (free plan) |
 | 2.3 | **Money in** (paybacks, refunds, cashback…) that adds back to what's left; **default sharing** choice for new items in Settings |
+| 2.4 | Income is added as **Money in → Salary** (no income box on the Month screen); earlier income figures converted to Salary entries |
 
 ## Up next (web app)
 - [ ] **Pick the next apps** to add after Spare. Candidates:

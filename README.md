@@ -7,7 +7,7 @@ One installable app for running your life. Each tool is a small app inside Life 
 ## Apps
 | App | What it does |
 |---|---|
-| **Spare** | Fixed monthly costs (EMIs, loans, rent) with optional due dates, income, money in (paybacks, refunds), spare money, expenses by category, savings history, and a Team view of shared expenses |
+| **Spare** | Fixed monthly costs (EMIs, loans, rent) with optional due dates, income as Salary entries, money in (paybacks, refunds), spare money, expenses by category, savings history, and a Team view of shared expenses |
 
 ## Install on Android
 Open the live link in Chrome, then tap **Install app** on the home screen banner (or Chrome ⋮ → **Add to Home screen → Install**).

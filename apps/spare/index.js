@@ -20,9 +20,13 @@ const MIGRATED = 'lifebot.migrated.spare'; // set once, so erasing data later do
 const migrated = () => { try { return localStorage.getItem(MIGRATED) === '1'; } catch (e) { return true; } };
 const markMigrated = () => { try { localStorage.setItem(MIGRATED, '1'); } catch (e) {} };
 const DIN = ['Payback', 'Refund', 'Cashback', 'Gift', 'Interest', 'Other income'];
-const blank = () => ({ v: 1, cats: DCATS.map((n, i) => ({ id: 'c' + i, name: n })), inCats: DIN.map((n, i) => ({ id: 'g' + i, name: n })), fixed: [], months: {}, exp: [] });
+const SALARY = { id: 'gs', name: 'Salary', income: true }; // money-in type that counts as income
+const blank = () => ({ v: 1, cats: DCATS.map((n, i) => ({ id: 'c' + i, name: n })), inCats: [{ ...SALARY }, ...DIN.map((n, i) => ({ id: 'g' + i, name: n }))], fixed: [], months: {}, exp: [], incomeAsEntries: true });
 // An entry with type 'in' is money coming back (payback, refund, cashback…); anything else is an expense.
 const isIn = e => e.type === 'in';
+const isIncomeCat = id => !!S.inCats?.find(c => c.id === id)?.income;
+const isIncome = e => isIn(e) && isIncomeCat(e.cat);
+const incomeCatId = () => (S.inCats.find(c => c.income) || S.inCats[0]).id;
 const isSpare = d => d && Array.isArray(d.exp) && Array.isArray(d.fixed) && d.months && typeof d.months === 'object';
 
 let S, ctx, ym = curYM(), selCat = null, lastView = 'month', cloudHooked = false;
@@ -40,7 +44,7 @@ function syncShared() {
   if (S.syncTeam !== key) { S.synced = {}; S.syncTeam = key; }
   S.synced ||= {};
   const want = {};
-  for (const e of S.exp) if (e.vis === 'shared') want['exp:' + e.id] = { amt: e.amt, date: e.date, cat: catName(e.cat), note: e.note || '', ...(isIn(e) ? { type: 'in' } : {}) };
+  for (const e of S.exp) if (e.vis === 'shared') want['exp:' + e.id] = { amt: e.amt, date: e.date, cat: catName(e.cat), note: e.note || '', ...(isIn(e) ? { type: 'in' } : {}), ...(isIncome(e) ? { income: true } : {}) };
   for (const f of S.fixed) if (f.vis === 'shared') want['fixed:' + f.id] = { name: f.name, amt: f.amt, type: f.type, due: f.due || null };
   for (const [k, d] of Object.entries(want)) { const sig = JSON.stringify(d); if (S.synced[k] !== sig) { const [kind, id] = k.split(':'); ctx.cloud.putItem('spare', kind, id, d); S.synced[k] = sig; } }
   for (const k of Object.keys(S.synced)) if (!want[k]) { const [kind, id] = k.split(':'); ctx.cloud.removeItem('spare', kind, id); delete S.synced[k]; }
@@ -83,13 +87,25 @@ function nextDue(f) {
 const whenText = n => n.days === 0 ? 'today' : n.days === 1 ? 'tomorrow' : n.d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ' · in ' + n.days + ' days';
 const upcoming = () => S.fixed.map(f => ({ f, n: nextDue(f) })).filter(x => x.n).sort((a, b) => a.n.days - b.n.days);
 function stats(k) {
-  const income = S.months[k]?.income || 0, fixed = sum(fixedFor(k)), spent = sum(outFor(k)), gained = sum(inFor(k));
+  const ins = inFor(k), income = (S.months[k]?.income || 0) + sum(ins.filter(isIncome)), gained = sum(ins.filter(e => !isIncome(e)));
+  const fixed = sum(fixedFor(k)), spent = sum(outFor(k));
   return { income, fixed, spent, gained, spare: income + gained - fixed, saved: income + gained - fixed - spent };
 }
 function months() { const cm = curYM(), ks = Object.keys(S.months).filter(k => k <= cm && (S.months[k].income || expFor(k).length)); if (!ks.includes(cm)) ks.push(cm); return ks.sort().slice(-12); }
 
 function readOld() { try { const r = localStorage.getItem(OLD_KEY); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
-function normalize(d) { if (!d.cats?.length) d.cats = blank().cats; if (!d.inCats?.length) d.inCats = blank().inCats; d.months ||= {}; d.exp ||= []; d.fixed ||= []; return d; }
+function normalize(d) {
+  if (!d.cats?.length) d.cats = blank().cats; if (!d.inCats?.length) d.inCats = blank().inCats;
+  d.months ||= {}; d.exp ||= []; d.fixed ||= [];
+  if (!d.inCats.some(c => c.income)) d.inCats.unshift({ ...SALARY });
+  // Income used to be typed into the Month screen; turn each month's figure into a Salary entry (once).
+  if (!d.incomeAsEntries) {
+    const cat = d.inCats.find(c => c.income).id;
+    for (const [k, m] of Object.entries(d.months)) if (m.income > 0) { d.exp.push({ id: uid(), date: k + '-01', amt: m.income, cat, type: 'in', note: 'Income', ts: Date.now() }); m.income = 0; }
+    d.incomeAsEntries = true;
+  }
+  return d;
+}
 
 // ---------- sample data ----------
 function sample() {
@@ -99,7 +115,8 @@ function sample() {
   const plan = [['c0', 8, 200, 900, 'Swiggy|Lunch with team|Dinner out|Cafe'], ['c1', 4, 1200, 3200, 'BigBasket|Vegetables|Monthly groceries'], ['c2', 6, 150, 700, 'Uber|Petrol|Metro card'], ['c3', 2, 900, 4200, 'Clothes|Amazon order'], ['c4', 1, 1500, 2600, 'Electricity'], ['c5', 1, 300, 1800, 'Pharmacy'], ['c6', 2, 300, 900, 'Movie|Concert'], ['c8', 1, 400, 1200, 'Haircut']];
   const cm = curYM(), t = today();
   for (let k = -5; k <= 0; k++) {
-    const m = ymAdd(cm, k); s.months[m] = { income: k === -2 ? 128000 : 110000 };
+    const m = ymAdd(cm, k); s.months[m] = { income: 0 };
+    s.exp.push({ id: uid(), date: m + '-01', amt: k === -2 ? 128000 : 110000, cat: SALARY.id, type: 'in', note: 'Salary', ts: Date.now() });
     const last = k === 0 ? +t.slice(8) : daysIn(m);
     for (const [cat, n, lo, hi, notes] of plan) {
       const ns = notes.split('|'), cnt = k === 0 ? Math.max(1, Math.round(n * last / daysIn(m))) : n + (r() < 0.4 ? 1 : 0);
@@ -131,7 +148,7 @@ function expRows(list, group) {
 function vMonth() {
   const s = stats(ym), cm = curYM(), isCur = ym === cm, past = ym < cm, nf = fixedFor(ym).length, ex = expFor(ym);
   let hero;
-  if (!s.income) hero = `<p>${esc(ymLabel(ym))}</p><div class="big small">Add your income</div><p>${money(s.fixed)} is already committed to fixed costs</p><div class="sp-bar"><i style="width:0"></i></div><div class="meta"><span>${money(s.spent)} spent</span></div>`;
+  if (!s.income) hero = `<p>${esc(ymLabel(ym))}</p><div class="big small">Add your income</div><button class="btn sp-hbtn" data-do="addIncome">+ Add income</button><p>${money(s.fixed)} is already committed to fixed costs</p><div class="sp-bar"><i style="width:0"></i></div><div class="meta"><span>${money(s.spent)} spent</span></div>`;
   else {
     const p = s.spare > 0 ? Math.min(100, s.spent / s.spare * 100) : 100, dl = daysIn(ym) - +today().slice(8) + 1;
     hero = `<p>${past ? 'Saved in ' + esc(ymLabel(ym)) : 'Left to spend in ' + esc(ymLabel(ym, 1))}</p>
@@ -140,13 +157,11 @@ function vMonth() {
       <div class="sp-bar${s.saved < 0 ? ' over' : ''}"><i style="width:${p}%"></i></div>
       <div class="meta"><span>${money(s.spent)} spent${s.spare > 0 ? ' · ' + Math.round(s.spent / s.spare * 100) + '% of spare' : ''}</span><span>${isCur && s.saved > 0 ? money(s.saved / dl) + ' a day for ' + dl + ' days' : s.saved < 0 ? 'Over by ' + money(-s.saved) : ''}</span></div>`;
   }
-  const rows = [['Income', money(s.income)], ...(s.gained ? [['Money in (paybacks, refunds)', '+ ' + money(s.gained), 'add']] : []), ['Fixed costs (' + nf + ')', '− ' + money(s.fixed), 'fixed'], ['Spare after fixed', money(s.spare)], ['Spent on expenses', '− ' + money(s.spent), 'add'], [past ? 'Saved' : 'Left so far', money(s.saved), '', 1]]
-    .map(([a, b, v, t]) => (v ? `<button class="row" data-go="${v}">` : `<div class="row${t ? ' tot' : ''}">`) + `<span>${esc(a)}</span><span class="num${t && s.saved < 0 ? ' neg' : ''}">${esc(b)}</span>` + (v ? '</button>' : '</div>')).join('');
+  const rows = [['Income', money(s.income), 'income'], ...(s.gained ? [['Money in (paybacks, refunds)', '+ ' + money(s.gained), 'add']] : []), ['Fixed costs (' + nf + ')', '− ' + money(s.fixed), 'fixed'], ['Spare after fixed', money(s.spare)], ['Spent on expenses', '− ' + money(s.spent), 'add'], [past ? 'Saved' : 'Left so far', money(s.saved), '', 1]]
+    .map(([a, b, v, t]) => (v === 'income' ? '<button class="row" data-do="addIncome">' : v ? `<button class="row" data-go="${v}">` : `<div class="row${t ? ' tot' : ''}">`) + `<span>${esc(a)}</span><span class="num${t && s.saved < 0 ? ' neg' : ''}">${esc(b)}</span>` + (v ? '</button>' : '</div>')).join('');
   return `<div class="sp-strip">${mnav()}</div><section class="sp-hero">${hero}</section>
     ${S.sample ? '<div class="banner"><span>You’re looking at sample data.</span><button class="lnk" data-do="fresh">Clear it and start fresh</button></div>' : ''}
     ${S.fresh && !S.fixed.length && !S.exp.length ? '<div class="banner"><span>New here? Start by listing your fixed costs like EMIs and rent.</span><button class="lnk" data-go="fixed">Add fixed costs</button></div>' : ''}
-    <div class="sp-inc"><label for="spIncome">Income this month<small>${past ? 'For ' + esc(ymLabel(ym)) : 'Salary and any other money in'}</small></label>
-      <div class="sp-money"><span>₹</span><input id="spIncome" inputmode="decimal" placeholder="0" autocomplete="off" value="${s.income ? s.income.toLocaleString('en-IN') : ''}"></div></div>
     <div class="rows">${rows}</div>
     <div class="sec"><h2>Recent</h2></div>
     <div class="list">${expRows([...ex].sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts).slice(0, 6))}</div>
@@ -174,7 +189,7 @@ function vFixed() {
     ${past ? '' : '<div class="pad"><button class="btn wide" data-do="newFixed">Add a fixed expense</button></div>'}`;
 }
 
-let addMode = 'out', selInCat = null;
+let addMode = 'out', selInCat = null, keepMode = false;
 const listFor = mode => mode === 'in' ? S.inCats : S.cats;
 function catChips() {
   const list = listFor(addMode), cur = addMode === 'in' ? selInCat : selCat;
@@ -191,7 +206,7 @@ function vAdd() {
       <div class="sp-amt"><span id="spSign">${addMode === 'in' ? '+₹' : '₹'}</span><input id="spAmt" inputmode="decimal" placeholder="0" aria-label="Amount"></div>
       <span class="lbl" id="spCatLbl">${addMode === 'in' ? 'What is it?' : 'Category'}</span>
       <div class="chips" role="group" aria-label="Category" id="spCats">${catChips()}</div>
-      ${visPicker(selVis ?? defaultVis())}
+      ${visPicker(selVis ?? (addMode === 'in' && isIncomeCat(selInCat) ? 'private' : defaultVis()))}
       <div class="two"><div><label class="lbl" for="spDate">Date</label><input class="fld" type="date" id="spDate" value="${dflt}"></div>
         <div><label class="lbl" for="spNote">Note</label><input class="fld" id="spNote" placeholder="Optional" maxlength="60"></div></div>
       <button class="btn wide" style="margin-top:16px" id="spSave">${addLabel()}</button>
@@ -201,7 +216,7 @@ function vAdd() {
 }
 
 function vInsights() {
-  const ms = months(), done = ms.filter(k => k < curYM() && S.months[k]?.income), sv = done.map(k => stats(k).saved), tot = sv.reduce((a, b) => a + b, 0);
+  const ms = months(), done = ms.filter(k => k < curYM() && stats(k).income), sv = done.map(k => stats(k).saved), tot = sv.reduce((a, b) => a + b, 0);
   const bi = sv.indexOf(Math.max(...sv));
   const by = {}; for (const e of outFor(ym)) by[e.cat] = (by[e.cat] || 0) + e.amt;
   const rows = Object.entries(by).sort((a, b) => b[1] - a[1]), s = stats(ym), mx = Math.max(...rows.map(r => r[1]), 1);
@@ -225,7 +240,7 @@ function vTeam() {
     <p class="note">Only items you mark Shared go to the team. Everything else stays private on your phone.</p>`;
   if (!shareOn()) return head + `<div class="empty">Spare isn’t shared in ${esc(c.team.name)}. The team owner can turn it on in Settings.</div>`;
   const all = ctx.cloud.items('spare'), entries = all.filter(i => i.kind === 'exp' && i.data?.date?.startsWith(ym)), fixed = all.filter(i => i.kind === 'fixed');
-  const gain = i => i.data?.type === 'in', exps = entries.filter(i => !gain(i)), gains = entries.filter(gain);
+  const gain = i => i.data?.type === 'in', exps = entries.filter(i => !gain(i)), gains = entries.filter(i => gain(i) && !i.data.income);
   const amt = i => +i.data?.amt || 0, tot = exps.reduce((a, i) => a + amt(i), 0), back = gains.reduce((a, i) => a + amt(i), 0), ftot = fixed.reduce((a, i) => a + amt(i), 0);
   const group = key => { const m = {}; for (const i of exps) m[key(i)] = (m[key(i)] || 0) + amt(i); return Object.entries(m).sort((a, b) => b[1] - a[1]); };
   const bars = rows => { const mx = Math.max(...rows.map(r => r[1]), 1); return rows.map(([n, v]) => `<div class="sp-cbar"><div><span>${esc(n)}</span><span class="num">${money(v)} <small>${Math.round(v / (tot || 1) * 100)}%</small></span></div><i style="width:${Math.max(1, v / mx * 100)}%"></i></div>`).join(''); };
@@ -328,7 +343,7 @@ function settingsSheet() {
   ctx.sheet.open(`<h3>Spare settings</h3>
     ${[['cats', 'Expense categories'], ['inCats', 'Money-in types']].map(([key, title]) => `
     <span class="lbl" style="margin-top:16px">${title} (tap to remove)</span>
-    <div class="chips" data-list="${key}">${S[key].map(c => `<button type="button" class="chip" data-rm="${esc(c.id)}" aria-label="Remove ${esc(c.name)}">${esc(c.name)} ✕</button>`).join('')}</div>
+    <div class="chips" data-list="${key}">${S[key].map(c => `<button type="button" class="chip" data-rm="${esc(c.id)}" aria-label="Remove ${esc(c.name)}">${esc(c.name)}${c.income ? ' (income)' : ''} ✕</button>`).join('')}</div>
     <form data-addto="${key}" class="two" style="margin-top:10px"><input class="fld" maxlength="24" placeholder="${key === 'cats' ? 'New category' : 'New money-in type'}"><button class="btn ghost">Add</button></form>`).join('')}
     ${old ? '<span class="lbl" style="margin-top:20px">Old Spare app</span><p class="sub" style="margin:0 0 10px">Data from the standalone Spare app was found on this phone.</p><button class="btn ghost wide" id="sOld">Import it (replaces Spare data here)</button>' : ''}
     <div class="acts"><button class="btn ghost" id="sSample">Load sample data</button><button class="btn danger" id="sClear">Erase Spare data</button></div>
@@ -336,6 +351,7 @@ function settingsSheet() {
     p.querySelectorAll('[data-list]').forEach(box => box.onclick = ev => {
       const id = ev.target.closest('[data-rm]')?.dataset.rm, key = box.dataset.list; if (!id) return;
       if (S[key].length < 2) return ctx.toast('Keep at least one');
+      if (key === 'inCats' && isIncomeCat(id) && S.inCats.filter(c => c.income).length < 2) return ctx.toast('Keep one income type, like Salary');
       const c = S[key].find(x => x.id === id), used = S.exp.filter(x => x.cat === id).length, b = snap();
       S[key] = S[key].filter(x => x.id !== id);
       const other = S[key].find(x => /^other/i.test(x.name)) || S[key][0];
@@ -373,15 +389,17 @@ function bind(el) {
     else if (x.dataset.exp) expSheet(S.exp.find(v => v.id === x.dataset.exp));
     else if (x.dataset.fx) fixedSheet(S.fixed.find(v => v.id === x.dataset.fx));
     else if (x.dataset.go) ctx.go('#/spare/' + x.dataset.go);
-    else if (x.dataset.cat) { if (addMode === 'in') selInCat = x.dataset.cat; else selCat = x.dataset.cat; el.querySelectorAll('[data-cat]').forEach(c => c.setAttribute('aria-pressed', c.dataset.cat === x.dataset.cat)); }
+    else if (x.dataset.cat) {
+      if (addMode === 'in') selInCat = x.dataset.cat; else selCat = x.dataset.cat;
+      el.querySelectorAll('[data-cat]').forEach(c => c.setAttribute('aria-pressed', c.dataset.cat === x.dataset.cat));
+      // income is personal: picking Salary switches to Only me (still changeable)
+      const priv = el.querySelector('#spAdd [data-vis=private]');
+      if (priv && addMode === 'in' && isIncomeCat(x.dataset.cat)) { selVis = 'private'; pickVis(el, priv); }
+    }
     else if (x.dataset.do === 'newFixed') fixedSheet(null);
+    else if (x.dataset.do === 'addIncome') { addMode = 'in'; selInCat = incomeCatId(); selVis = 'private'; keepMode = true; ctx.go('#/spare/add'); }
     else if (x.dataset.do === 'fresh') { const b = snap(); unshareAll(); S = blank(); S.fresh = true; commit('Cleared · add your fixed costs to begin', b); ctx.go('#/spare/fixed'); }
   };
-  el.onchange = e => {
-    if (e.target.id !== 'spIncome') return;
-    const v = num(e.target.value); S.months[ym] ||= { income: 0 }; S.months[ym].income = v; delete S.fresh; freezePast(); commit(v ? 'Income saved' : '');
-  };
-  el.onkeydown = e => { if (e.key === 'Enter' && e.target.id === 'spIncome') e.target.blur(); };
   el.onsubmit = e => {
     if (e.target.id !== 'spAdd') return; e.preventDefault();
     const amt = num(el.querySelector('#spAmt').value), date = el.querySelector('#spDate').value;
@@ -436,6 +454,8 @@ export default {
   actions: () => [{ id: 'sp-settings', label: 'Spare settings', icon: I.gear, onClick: settingsSheet }],
 
   render(view, el) {
+    // Opening the Add tab starts on Expense with the default sharing choice, unless we came from "Add income".
+    if (view === 'add' && lastView !== 'add') { if (!keepMode) { addMode = 'out'; selVis = null; } keepMode = false; }
     lastView = view;
     el.innerHTML = { month: vMonth, fixed: vFixed, add: vAdd, insights: vInsights, team: vTeam }[view]();
     bind(el);
@@ -448,7 +468,7 @@ export default {
     if (shareOn()) quick.push({ label: 'Team', href: '#/spare/team' });
     const nx = upcoming()[0];
     const note = nx && nx.n.days <= 7 ? 'Next due ' + whenText(nx.n).split(' · ')[0] + ': ' + nx.f.name + ' · ' + money(nx.f.amt) : '';
-    if (!s.income) return { label: ymLabel(k, 1), value: s.spent ? money(s.spent) + ' spent' : 'Set up your month', sub: S.fixed.length ? 'Add this month’s income to see what’s spare' : 'Add fixed costs and income to begin', note, quick };
+    if (!s.income) return { label: ymLabel(k, 1), value: s.spent ? money(s.spent) + ' spent' : 'Set up your month', sub: S.fixed.length ? 'Add this month’s salary under Add → Money in' : 'Add fixed costs, then your salary under Add → Money in', note, quick };
     return { label: 'Left to spend in ' + ymLabel(k, 1), value: money(s.saved), over: s.saved < 0,
       sub: s.saved > 0 ? money(s.saved / dl) + ' a day for ' + dl + ' days · ' + money(s.spent) + ' spent' : 'Over by ' + money(-s.saved),
       meter: s.spare > 0 ? s.spent / s.spare * 100 : 100, note, quick };
