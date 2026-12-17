@@ -46,6 +46,8 @@ function syncShared() {
   const want = {};
   for (const e of S.exp) if (e.vis === 'shared') want['exp:' + e.id] = { amt: e.amt, date: e.date, cat: catName(e.cat), note: e.note || '', ...(isIn(e) ? { type: 'in' } : {}), ...(isIncome(e) ? { income: true } : {}) };
   for (const f of S.fixed) if (f.vis === 'shared') want['fixed:' + f.id] = { name: f.name, amt: f.amt, type: f.type, due: f.due || null };
+  // Opt-in: share only each month's "left to spend" figure, nothing else.
+  if (S.shareLeft) for (const k of months()) want['summary:' + k] = { left: Math.round(stats(k).saved) };
   for (const [k, d] of Object.entries(want)) { const sig = JSON.stringify(d); if (S.synced[k] !== sig) { const [kind, id] = k.split(':'); ctx.cloud.putItem('spare', kind, id, d); S.synced[k] = sig; } }
   for (const k of Object.keys(S.synced)) if (!want[k]) { const [kind, id] = k.split(':'); ctx.cloud.removeItem('spare', kind, id); delete S.synced[k]; }
 }
@@ -145,15 +147,27 @@ function expRows(list, group) {
 }
 
 // ---------- views ----------
+// Each member's "left to spend" for the month on screen. Yours is live; others' come from what they chose to share.
+function teamLeft(myLeft) {
+  if (!shareOn()) return '';
+  const t = ctx.cloud.state.team, me = ctx.cloud.state.user.uid, sums = ctx.cloud.items('spare', 'summary').filter(i => i.id === ym);
+  const rows = [me, ...t.members.filter(u => u !== me)].map(u => {
+    const name = u === me ? 'You' : (t.memberInfo?.[u]?.name || 'Member').split(' ')[0];
+    const v = u === me ? myLeft : sums.find(i => i.by === u)?.data?.left;
+    return `<div class="sp-mrow"><span class="sp-av">${initials(u === me ? (t.memberInfo?.[u]?.name || 'You') : name)}</span><span>${esc(name)}</span><b class="num${v < 0 ? ' sp-over' : ''}">${v == null ? '<small>not shared</small>' : money(v)}</b></div>`;
+  }).join('');
+  return `<div class="sp-team"><p>Left to spend in ${esc(t.name)}</p>${rows}
+    ${S.shareLeft ? '' : `<button class="lnk sp-share" data-do="shareLeft">Share yours with ${esc(t.name)}</button>`}</div>`;
+}
 function vMonth() {
   const s = stats(ym), cm = curYM(), isCur = ym === cm, past = ym < cm, nf = fixedFor(ym).length, ex = expFor(ym);
   let hero;
-  if (!s.income) hero = `<p>${esc(ymLabel(ym))}</p><div class="big small">Add your income</div><button class="btn sp-hbtn" data-do="addIncome">+ Add income</button><p>${money(s.fixed)} is already committed to fixed costs</p><div class="sp-bar"><i style="width:0"></i></div><div class="meta"><span>${money(s.spent)} spent</span></div>`;
+  if (!s.income) hero = `<p>${esc(ymLabel(ym))}</p><div class="big small">Add your income</div><button class="btn sp-hbtn" data-do="addIncome">+ Add income</button>${shareOn() ? teamLeft(s.saved) : ''}<p>${money(s.fixed)} is already committed to fixed costs</p><div class="sp-bar"><i style="width:0"></i></div><div class="meta"><span>${money(s.spent)} spent</span></div>`;
   else {
     const p = s.spare > 0 ? Math.min(100, s.spent / s.spare * 100) : 100, dl = daysIn(ym) - +today().slice(8) + 1;
     hero = `<p>${past ? 'Saved in ' + esc(ymLabel(ym)) : 'Left to spend in ' + esc(ymLabel(ym, 1))}</p>
       <div class="big num">${money(s.saved)}</div>
-      <p>${s.spare >= 0 ? 'of ' + money(s.spare) + ' spare after ' + money(s.fixed) + ' fixed costs' + (s.gained ? ', incl. ' + money(s.gained) + ' money in' : '') : 'Fixed costs are ' + money(-s.spare) + ' more than income'}</p>
+      <p>${s.spare >= 0 ? 'of ' + money(s.spare) + ' spare after ' + money(s.fixed) + ' fixed costs' + (s.gained ? ', incl. ' + money(s.gained) + ' money in' : '') : 'Fixed costs are ' + money(-s.spare) + ' more than income'}</p>${teamLeft(s.saved)}
       <div class="sp-bar${s.saved < 0 ? ' over' : ''}"><i style="width:${p}%"></i></div>
       <div class="meta"><span>${money(s.spent)} spent${s.spare > 0 ? ' · ' + Math.round(s.spent / s.spare * 100) + '% of spare' : ''}</span><span>${isCur && s.saved > 0 ? money(s.saved / dl) + ' a day for ' + dl + ' days' : s.saved < 0 ? 'Over by ' + money(-s.saved) : ''}</span></div>`;
   }
@@ -338,6 +352,14 @@ function expSheet(e) {
     p.querySelector('#eDel').onclick = () => { const b = snap(); S.exp = S.exp.filter(x => x.id !== e.id); ctx.sheet.close(); commit('Entry deleted', b); };
   });
 }
+function shareLeftSheet() {
+  const t = teamName();
+  if (S.shareLeft) return ctx.sheet.confirm('Stop sharing your left to spend?', 'Members of ' + t + ' will no longer see it. Your shared expenses aren’t affected.', 'Stop sharing', () => { S.shareLeft = false; commit('Stopped sharing your left to spend'); });
+  ctx.sheet.open(`<h3>Share your left to spend?</h3><p class="sub">Members of ${esc(t)} will see one number for each month: what you have left to spend. They won’t see your income, fixed costs or private expenses.</p>
+    <div class="acts"><button class="btn ghost" data-close>Not now</button><button class="btn" id="okS">Share it</button></div>`, p => {
+    p.querySelector('#okS').onclick = () => { ctx.sheet.close(); S.shareLeft = true; commit('Your left to spend is now shared with ' + t); };
+  });
+}
 function settingsSheet() {
   const old = readOld();
   ctx.sheet.open(`<h3>Spare settings</h3>
@@ -346,6 +368,7 @@ function settingsSheet() {
     <div class="chips" data-list="${key}">${S[key].map(c => `<button type="button" class="chip" data-rm="${esc(c.id)}" aria-label="Remove ${esc(c.name)}">${esc(c.name)}${c.income ? ' (income)' : ''} ✕</button>`).join('')}</div>
     <form data-addto="${key}" class="two" style="margin-top:10px"><input class="fld" maxlength="24" placeholder="${key === 'cats' ? 'New category' : 'New money-in type'}"><button class="btn ghost">Add</button></form>`).join('')}
     ${old ? '<span class="lbl" style="margin-top:20px">Old Spare app</span><p class="sub" style="margin:0 0 10px">Data from the standalone Spare app was found on this phone.</p><button class="btn ghost wide" id="sOld">Import it (replaces Spare data here)</button>' : ''}
+    ${shareOn() ? `<span class="lbl" style="margin-top:20px">Team</span><div class="row" style="padding:4px 0;border:0"><span>Share my left to spend with ${esc(teamName())}</span><button class="lnk" id="sLeft">${S.shareLeft ? 'Turn off' : 'Turn on'}</button></div>` : ''}
     <div class="acts"><button class="btn ghost" id="sSample">Load sample data</button><button class="btn danger" id="sClear">Erase Spare data</button></div>
     <p class="note" style="margin:12px 0 0">Backup and restore for all apps is in Settings in the menu.</p>`, p => {
     p.querySelectorAll('[data-list]').forEach(box => box.onclick = ev => {
@@ -364,6 +387,7 @@ function settingsSheet() {
       S[key].push({ id: uid(), name: n }); commit('Added ' + n); settingsSheet();
     });
     p.querySelector('#sOld')?.addEventListener('click', () => ctx.sheet.confirm('Import from old Spare?', 'Replaces the Spare data in Life Bot with the data from the old app. You can undo right after.', 'Import', () => { const b = snap(); unshareAll(); S = normalize(readOld()); delete S.sample; freezePast(); commit('Imported from old Spare app', b); }));
+    p.querySelector('#sLeft')?.addEventListener('click', shareLeftSheet);
     p.querySelector('#sSample').onclick = () => ctx.sheet.confirm('Load sample data?', 'Replaces your Spare data. You can undo right after.', 'Load sample', () => { const b = snap(); unshareAll(); S = sample(); commit('Sample data loaded', b); });
     p.querySelector('#sClear').onclick = () => ctx.sheet.confirm('Erase Spare data?', 'Fixed expenses, income and every expense will be deleted, and anything you shared is removed from your team.', 'Erase', () => { const b = snap(); unshareAll(); S = blank(); S.fresh = true; commit('Spare data erased', b); });
   });
@@ -397,6 +421,7 @@ function bind(el) {
       if (priv && addMode === 'in' && isIncomeCat(x.dataset.cat)) { selVis = 'private'; pickVis(el, priv); }
     }
     else if (x.dataset.do === 'newFixed') fixedSheet(null);
+    else if (x.dataset.do === 'shareLeft') shareLeftSheet();
     else if (x.dataset.do === 'addIncome') { addMode = 'in'; selInCat = incomeCatId(); selVis = 'private'; keepMode = true; ctx.go('#/spare/add'); }
     else if (x.dataset.do === 'fresh') { const b = snap(); unshareAll(); S = blank(); S.fresh = true; commit('Cleared · add your fixed costs to begin', b); ctx.go('#/spare/fixed'); }
   };
@@ -446,7 +471,7 @@ export default {
         if (!S) return;
         const before = JSON.stringify(S.synced || {}) + S.syncTeam; syncShared();
         if (JSON.stringify(S.synced || {}) + S.syncTeam !== before) ctx.store.set('data', S);
-        if (ctx.route.app === 'spare' && lastView === 'team' && !ctx.sheet.isOpen) ctx.refresh();
+        if (ctx.route.app === 'spare' && (lastView === 'team' || lastView === 'month') && !ctx.sheet.isOpen) ctx.refresh();
       });
     }
   },

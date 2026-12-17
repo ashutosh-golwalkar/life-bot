@@ -11,6 +11,7 @@ What's live, what's next, and what's parked for later. Update this file whenever
 | 2.2 | **Sharing**: Google sign-in, teams with invite links, apps shared per team (scope list), Spare items marked Only me / Shared, Spare **Team** view. Firebase (free plan) |
 | 2.3 | **Money in** (paybacks, refunds, cashback…) that adds back to what's left; **default sharing** choice for new items in Settings |
 | 2.4 | Income is added as **Money in → Salary** (no income box on the Month screen); earlier income figures converted to Salary entries |
+| 2.5 | Month screen shows each team member's **left to spend**; each person opts in to share only that one number |
 
 ## Up next (web app)
 - [ ] **Pick the next apps** to add after Spare. Candidates:

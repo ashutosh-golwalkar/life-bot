@@ -51,3 +51,12 @@
 .sp-seg button[aria-pressed=true]{background:var(--teal);color:var(--on-teal)}
 .sp-form.in .sp-amt span,.sp-form.in .sp-amt input{color:var(--teal)}
 .sp-hbtn{background:#fff;color:#0b5d63;margin:14px 0 6px}
+.sp-team{margin:16px 0 4px;padding:12px 14px;border-radius:14px;background:rgb(255 255 255/.1)}
+.sp-team p{font-size:13px;margin:0 0 6px}
+.sp-mrow{display:flex;align-items:center;gap:10px;padding:5px 0;font-size:15px}
+.sp-mrow span:nth-child(2){flex:1}
+.sp-mrow b{font-weight:600}
+.sp-mrow small{font-weight:400;opacity:.75;font-size:13px}
+.sp-mrow .sp-av{width:28px;height:28px;border-radius:14px}
+.sp-over{color:#ffb4a8}
+.sp-share{color:#fff;text-decoration:underline;padding:6px 0;min-height:40px}
