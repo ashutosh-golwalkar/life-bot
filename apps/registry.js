@@ -4,6 +4,7 @@
 //   id, name, desc, icon (svg string)
 //   css?        path to its stylesheet, e.g. 'apps/spare/spare.css'
 //   tabs?       [{ id, label, icon, primary? }]  bottom tab bar inside the app; first tab is the default
+//   views?      extra screens that aren't tabs: { viewId: tabIdToHighlight }. #/<app>/<view>/<arg> → ctx.route.arg
 //   init(ctx)   load data; ctx = { store, toast, sheet, go, refresh, route, cloud }
 //   render(view, el, ctx)   draw a view into el (event handlers go on el.onclick / el.onsubmit / el.onchange)
 //   actions?(view)          header buttons: [{ id, label, icon, onClick }]
@@ -14,5 +15,6 @@
 //               items(appId, kind), memberName(uid), state, onChange(fn). The team owner picks which
 //               apps are shared (team.scope), so a new app plugs into the same team automatically.
 import spare from './spare/index.js';
+import pokedex from './pokedex/index.js';
 
-export default [spare];
+export default [spare, pokedex];

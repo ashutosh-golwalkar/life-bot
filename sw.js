@@ -1,11 +1,14 @@
 // Life Bot offline support.
 // Bump VERSION on every release, and add any new app files to SHELL.
-const VERSION = 'lifebot-v9';
+const VERSION = 'lifebot-v10';
+// Pictures and the card reader, kept across releases (cache-first).
+const MEDIA = 'pokedex-media-v1';
 const SHELL = [
   './', './index.html', './manifest.json',
   './core/app.js', './core/ui.js', './core/store.js', './core/styles.css', './core/cloud.js', './core/firebase-config.js',
   './apps/registry.js',
   './apps/spare/index.js', './apps/spare/spare.css',
+  './apps/pokedex/index.js', './apps/pokedex/scan.js', './apps/pokedex/pokedex.css', './apps/pokedex/dex.json',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png',
 ];
 
@@ -31,6 +34,16 @@ self.addEventListener('fetch', e => {
     e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
       const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); return res;
     })));
+    return;
+  }
+
+  // Pokémon sprites (GitHub), card pictures (TCGdex) and the card reader (jsDelivr): cache first.
+  // Only readable (CORS) responses are kept; opaque ones would eat storage quota.
+  if ((url.hostname === 'raw.githubusercontent.com' && url.pathname.startsWith('/PokeAPI/sprites/')) || url.hostname === 'assets.tcgdex.net' || url.hostname === 'cdn.jsdelivr.net') {
+    e.respondWith(caches.open(MEDIA).then(c => c.match(req).then(hit => hit || fetch(req).then(res => {
+      if (res.ok && res.type !== 'opaque') c.put(req, res.clone());
+      return res;
+    }))));
     return;
   }
 

@@ -7,6 +7,7 @@ One installable app for running your life. Each tool is a small app inside Life 
 ## Apps
 | App | What it does |
 |---|---|
+| **Pokédex** | All 1,025 Pokémon with basic details (types, height, weight, abilities, stats, evolutions). Scan a Pokémon card with the camera to add it: the name and number are read on the phone and matched in the free [TCGdex](https://tcgdex.dev) card database. Each Pokémon's page lists the cards you own of it, and **My cards** shows the whole collection |
 | **Spare** | Fixed monthly costs (EMIs, loans, rent) with optional due dates, income as Salary entries, money in (paybacks, refunds), spare money, expenses by category, savings history, and a Team view of shared expenses |
 
 ## Install on Android
@@ -29,6 +30,7 @@ vendor/             pinned Firebase build
 core/styles.css     theme and shared components
 apps/registry.js    list of apps + the app module contract
 apps/spare/         Spare: index.js (logic + views), spare.css
+apps/pokedex/       Pokédex: index.js (views), scan.js (camera, OCR, TCGdex), dex.json (1,025 Pokémon from PokéAPI), pokedex.css
 sw.js               offline cache
 manifest.json       install info
 icons/              app icons
@@ -57,6 +59,13 @@ Firebase loads only for people who sign in (`vendor/firebase-13.3.0.js`, bundled
 
 ## Releasing an update
 Commit to `main` (the deploy workflow publishes it) and bump `VERSION` in `sw.js`. The installed app picks up the update the next time it opens online.
+
+## Pokédex: how scanning works
+- **Scan** opens the back camera. Line the card up in the frame and tap the button (or upload a photo).
+- The card's name and number are read on the phone with [Tesseract.js](https://tesseract.projectnaptha.com/) (about 5 MB, downloaded the first time and then kept for offline use). The name is matched to a Pokémon, ignoring the small "Evolves from …" text.
+- The matching cards come from TCGdex (English cards, needs internet). The card with the same number and set size is marked **Best match**; tap your card, pick the finish (normal, holo, reverse holo) and how many copies.
+- Not in the list, or offline? **Add it anyway** saves the card with your photo.
+- **Find by name** skips the camera. Pokédex data comes from [PokéAPI](https://pokeapi.co); to rebuild `dex.json` when new Pokémon arrive, run `python3 tools/build-pokedex.py <pokeapi>/data/v2/csv apps/pokedex/dex.json`.
 
 ## Your data
 - Saved in the browser's IndexedDB for `ashutosh-golwalkar.github.io`, never uploaded.

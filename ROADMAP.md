@@ -12,6 +12,7 @@ What's live, what's next, and what's parked for later. Update this file whenever
 | 2.3 | **Money in** (paybacks, refunds, cashback…) that adds back to what's left; **default sharing** choice for new items in Settings |
 | 2.4 | Income is added as **Money in → Salary** (no income box on the Month screen); earlier income figures converted to Salary entries |
 | 2.5 | Month screen shows each team member's **left to spend**; each person opts in to share only that one number |
+| 2.6 | **Pokédex**: all 1,025 Pokémon with details, scan Pokémon cards with the camera (on-phone text reading + TCGdex card database), cards listed under each Pokémon, My cards view |
 
 ## Up next (web app)
 - [ ] **Pick the next apps** to add after Spare. Candidates:
@@ -21,6 +22,7 @@ What's live, what's next, and what's parked for later. Update this file whenever
   - Notes / journal
   - Savings goals: targets that track progress from Spare's monthly savings
 - [ ] **Bot quick-entry box**: one input on the Home screen where typing something like "lunch 250" or "remind me EMI on 5th" goes into the right app. It works offline with simple text rules, and an AI assistant could be added later.
+- [ ] **Pokédex ideas**: card prices (TCGdex has market prices), regional forms (Alolan, Galarian…) as separate Pokédex entries, Japanese cards, wishlist of cards to find, share collection with a team
 - [ ] **Mark a fixed expense as paid** for the month, so "Due today" turns into "Paid" and the next due date moves to next month.
 
 ## Android app (APK): parked until we build it

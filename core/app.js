@@ -4,7 +4,7 @@ import { openStore, scoped, dumpAll, replaceAll, storeMode, isPersisted } from '
 import { $, esc, toast, sheet, today, initials } from './ui.js';
 import * as cloud from './cloud.js';
 
-const VERSION = '2.5.0';
+const VERSION = '2.6.0';
 const main = $('#main'), tabsEl = $('#tabs'), drawer = $('#drawer');
 const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -16,12 +16,14 @@ const ICON = {
 let route = { app: null, view: null };
 const go = hash => { if (location.hash === hash) render(); else location.hash = hash; };
 function parse() {
-  const [a, v] = location.hash.replace(/^#\/?/, '').split('/');
+  const [a, v, ...rest] = location.hash.replace(/^#\/?/, '').split('/');
   if (a === 'settings') return { app: 'settings' };
   const app = apps.find(x => x.id === a);
   if (!app) return { app: null };
   const tabs = app.tabs || [];
-  return { app: app.id, view: tabs.some(t => t.id === v) ? v : tabs[0]?.id };
+  // app.views: extra screens that aren't tabs, e.g. { mon: 'dex' } for #/pokedex/mon/25 (highlights the dex tab)
+  const ok = tabs.some(t => t.id === v) || (app.views && v in app.views);
+  return { app: app.id, view: ok ? v : tabs[0]?.id, arg: ok ? decodeURIComponent(rest.join('/')) : '' };
 }
 
 const ctxs = new Map();
@@ -35,7 +37,7 @@ function ctxFor(app) {
 }
 
 function render(keepScroll) {
-  const prev = route.app + '/' + route.view;
+  const prev = route.app + '/' + route.view + '/' + route.arg;
   route = parse();
   if (sheet.isOpen) sheet.close();
   main.onclick = main.onsubmit = main.onchange = main.oninput = main.onkeydown = null;
@@ -51,13 +53,13 @@ function render(keepScroll) {
   // bottom tabs
   const tabs = app?.tabs || [];
   tabsEl.hidden = !tabs.length; document.body.classList.toggle('has-tabs', !!tabs.length);
-  tabsEl.innerHTML = tabs.map(t => `<a href="#/${app.id}/${t.id}" class="${t.primary ? 'primary' : ''}" ${t.id === route.view ? 'aria-current="page"' : ''}>${t.icon}${esc(t.label)}</a>`).join('');
+  tabsEl.innerHTML = tabs.map(t => `<a href="#/${app.id}/${t.id}" class="${t.primary ? 'primary' : ''}" ${t.id === route.view || t.id === app.views?.[route.view] ? 'aria-current="page"' : ''}>${t.icon}${esc(t.label)}</a>`).join('');
 
   if (app) app.render(route.view, main, ctxFor(app));
   else if (route.app === 'settings') renderSettings();
   else renderHome();
   renderDrawer();
-  if (!keepScroll || prev !== route.app + '/' + route.view) scrollTo(0, 0);
+  if (!keepScroll || prev !== route.app + '/' + route.view + '/' + route.arg) scrollTo(0, 0);
 }
 
 // ---------- side menu ----------
