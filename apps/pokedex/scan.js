@@ -89,22 +89,26 @@ function getWorker() {
 }
 export const warmUp = () => getWorker().catch(() => {});
 
-// Cut a band out of the card, scale it up, make it grey with stretched contrast (optionally inverted).
-function band(src, top, bottom, invert, left = 0, right = 1) {
-  const sx = src.width * left, sy = src.height * top, sw = src.width * (right - left), sh = src.height * (bottom - top);
-  const s = Math.max(1, Math.min(3, 1400 / sw));
+// Cut a band out of the card, scale it up, make it grey with stretched contrast.
+// mode: 'gray' (luminance), 'min' (darkest channel: dark text on coloured/holo backgrounds), 'inv' (light text on dark).
+function band(src, top, bottom, mode = 'gray', width = 1600) {
+  const sy = src.height * top, sh = src.height * (bottom - top), sw = src.width;
+  const s = Math.max(1, Math.min(4, width / sw));
   const c = document.createElement('canvas');
   c.width = Math.round(sw * s); c.height = Math.round(sh * s);
   const g = c.getContext('2d', { willReadFrequently: true });
   g.imageSmoothingQuality = 'high';
-  g.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  g.drawImage(src, 0, sy, sw, sh, 0, 0, c.width, c.height);
   const img = g.getImageData(0, 0, c.width, c.height), d = img.data, hist = new Uint32Array(256);
-  for (let i = 0; i < d.length; i += 4) { const v = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 | 0; d[i] = v; hist[v]++; }
+  for (let i = 0; i < d.length; i += 4) {
+    const v = mode === 'min' ? Math.min(d[i], d[i + 1], d[i + 2]) : (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 | 0;
+    d[i] = v; hist[v]++;
+  }
   const n = d.length / 4; let lo = 0, hi = 255, acc = 0;
   for (; lo < 255 && (acc += hist[lo]) < n * 0.02; lo++);
   acc = 0; for (; hi > 0 && (acc += hist[hi]) < n * 0.02; hi--);
   const k = 255 / Math.max(1, hi - lo);
-  for (let i = 0; i < d.length; i += 4) { let v = Math.max(0, Math.min(255, (d[i] - lo) * k)); if (invert) v = 255 - v; d[i] = d[i + 1] = d[i + 2] = v; }
+  for (let i = 0; i < d.length; i += 4) { let v = Math.max(0, Math.min(255, (d[i] - lo) * k)); if (mode === 'inv') v = 255 - v; d[i] = d[i + 1] = d[i + 2] = v; }
   g.putImageData(img, 0, 0);
   return c;
 }
@@ -119,45 +123,63 @@ function wordsOf(data) {
   if (!out.length && data.text) for (const line of data.text.split('\n')) { const ws = line.split(/\s+/).filter(Boolean).map(t => ({ text: t, conf: 60, h: 1 })); if (ws.length) out.push(ws); }
   return out;
 }
-async function ocr(canvas) {
+// psm 11 = "sparse text": finds scattered words on artwork instead of expecting paragraphs
+async function ocr(canvas, psm = '11') {
   const w = await getWorker();
+  await w.setParameters({ tessedit_pageseg_mode: psm });
   const { data } = await w.recognize(canvas, {}, { text: true, blocks: true });
   return { text: data.text || '', lines: wordsOf(data) };
 }
 
-// Reads the card: the name band at the top, the number band at the bottom, and the whole card if the name isn't found.
-// onStep(text) reports what's happening. Returns { dex, score, name, num, total, text }.
+// Reads the card. The frame is often bigger than the card (sleeves, toploaders), so the name is looked for
+// in the top third and the number in the bottom quarter, in a few contrast styles, then on the whole card.
+// onStep(text) reports progress. Returns { cands: [{ dex, score }], dex, score, num, total, text }.
 export async function readCard(canvas, index, onStep = () => {}) {
   progress = m => { if (m.status === 'loading language traineddata' || m.status?.startsWith('loading tesseract')) onStep('Getting the card reader ready (first time only)…'); };
   onStep('Reading the card…');
   await getWorker();
+  const texts = [], cands = new Map();
+  const add = m => { for (const [id, s] of m) if (s > (cands.get(id) || 0)) cands.set(id, s); };
+  const top = () => Math.max(0, ...cands.values());
   onStep('Reading the name…');
-  let best = null, texts = [];
-  for (const inv of [false, true]) {
-    const r = await ocr(band(canvas, 0, 0.17, inv));
-    texts.push(r.text);
-    const m = matchName(r.lines, index);
-    if (m && (!best || m.score > best.score)) best = m;
-    if (best && best.score >= 0.92) break;
+  for (const mode of ['gray', 'min', 'inv']) {
+    const r = await ocr(band(canvas, 0, 0.34, mode));
+    texts.push(r.text); add(matchName(r.lines, index, r.text));
+    if (top() >= 0.9) break;
   }
   onStep('Reading the card number…');
   let numInfo = null;
-  for (const inv of [false, true]) {
-    const r = await ocr(band(canvas, 0.86, 1, inv));
+  for (const mode of ['gray', 'inv', 'min']) {
+    const r = await ocr(band(canvas, 0.76, 1, mode, 2400));
     texts.push(r.text);
-    numInfo = parseNumber(r.text);
-    if (numInfo) break;
+    if ((numInfo = parseNumber(r.text))) break;
   }
-  if (!best || best.score < 0.8) {
+  if (top() < 0.8 || !numInfo) {
     onStep('Looking over the whole card…');
-    const r = await ocr(band(canvas, 0, 1, false));
-    texts.push(r.text);
-    const m = matchName(r.lines, index, true);
-    if (m && (!best || m.score > best.score)) best = m;
-    numInfo ||= parseNumber(r.text);
+    for (const mode of ['gray', 'min']) {
+      const r = await ocr(band(canvas, 0, 1, mode, 2000));
+      texts.push(r.text); add(matchName(r.lines, index, r.text, true));
+      numInfo ||= parseNumber(r.text);
+      if (top() >= 0.8 && numInfo) break;
+    }
   }
   progress = null;
-  return { dex: best?.dex || null, score: best?.score || 0, name: best?.line || '', ...(numInfo || {}), text: texts.join('\n') };
+  const list = [...cands].map(([dex, score]) => ({ dex, score })).sort((a, b) => b.score - a.score).slice(0, 6);
+  return { cands: list, dex: list[0]?.dex || null, score: list[0]?.score || 0, ...(numInfo || {}), text: texts.join('\n') };
+}
+
+// Reads a close-up of the number strip at the bottom of a card ("OBF EN 223/197").
+export async function readNumber(canvas, onStep = () => {}) {
+  progress = m => { if (m.status === 'loading language traineddata' || m.status?.startsWith('loading tesseract')) onStep('Getting the card reader ready (first time only)…'); };
+  onStep('Reading the number…');
+  let out = null, text = '';
+  outer: for (const psm of ['7', '11']) for (const mode of ['gray', 'inv', 'min']) {
+    const r = await ocr(band(canvas, 0, 1, mode, 1600), psm);
+    text += r.text + '\n';
+    if ((out = parseNumber(r.text))) break outer;
+  }
+  progress = null;
+  return out ? { ...out, text } : null;
 }
 
 // ---------- matching text to a Pokémon ----------
@@ -168,10 +190,11 @@ export const nkey = s => String(s).toLowerCase().normalize('NFD').replace(/[\u03
 export const nwords = s => ' ' + String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .replace(/♀/g, ' f ').replace(/♂/g, ' m ').replace(/['’`]/g, '').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
 
+// dex: the Pokédex list. kids: which species evolve from each one (for "Evolves from …").
 export function buildIndex(dex) {
-  const byKey = new Map();
-  dex.forEach((p, i) => byKey.set(nkey(p.n), i + 1));
-  return { keys: [...byKey.entries()], byKey };
+  const byKey = new Map(), kids = new Map();
+  dex.forEach((p, i) => { byKey.set(nkey(p.n), i + 1); if (p.e) { if (!kids.has(p.e)) kids.set(p.e, []); kids.get(p.e).push(i + 1); } });
+  return { keys: [...byKey.entries()], byKey, kids };
 }
 function lev(a, b) {
   if (a === b) return 0;
@@ -183,34 +206,62 @@ function lev(a, b) {
   }
   return prev[n];
 }
-const NOISE = new Set(['basic', 'stage', 'stage1', 'stage2', 'evolves', 'from', 'hp', 'pokemon', 'trainer', 'energy', 'item', 'supporter', 'weakness', 'resistance', 'retreat', 'ability', 'ex', 'gx', 'v', 'vmax', 'vstar', 'break', 'tera', 'illus']);
+const NOISE = new Set(['basic', 'stage', 'stage1', 'stage2', 'evolves', 'from', 'hp', 'pokemon', 'trainer', 'energy', 'item', 'supporter', 'weakness', 'resistance', 'retreat', 'ability', 'ex', 'gx', 'v', 'vmax', 'vstar', 'break', 'tera', 'illus', 'rule', 'your', 'this', 'that', 'when', 'each', 'card', 'cards', 'damage', 'attack', 'opponent', 'bench', 'active', 'turn', 'more', 'prize', 'search', 'deck', 'hand', 'play', 'evolve', 'attach', 'them', 'they', 'then', 'shuffle', 'basic', 'long', 'prevent', 'both', 'does', 'taken', 'knocked', 'takes', 'paralyzed', 'flip', 'coin', 'heads', 'tails']);
 
-// lines: [[{ text, h, conf }]]. Taller words count for more, so the big name beats the small "Evolves from …" text.
-export function matchName(lines, index, wholeCard) {
-  const maxH = Math.max(1, ...lines.flat().map(w => w.h || 1));
+// Best single-name match for one piece of text: exact or close (typos), else 0.
+function closest(k, index) {
   let best = null;
+  for (const [key, id] of index.keys) {
+    if (Math.abs(key.length - k.length) > 2) continue;
+    const d = key === k ? 0 : lev(k, key), sim = 1 - d / Math.max(key.length, k.length);
+    if (key.length <= 4 ? d > 0 : sim < (key.length >= 8 ? 0.8 : 0.75)) continue;
+    if (!best || sim > best.sim || (sim === best.sim && key.length > best.len)) best = { id, sim, len: key.length };
+  }
+  return best;
+}
+
+// lines: [[{ text, h, conf }]] from one OCR pass; text: its plain text.
+// Returns Map(dex → score 0..1). Sources of evidence:
+//  - whole names, allowing a typo or two (taller words count for more, so the big name beats small print)
+//  - pieces of a stylised name, e.g. "Char" + "hariz" → Charizard, scored by how much of the name they cover
+//  - "Evolves from Charmeleon" → whatever evolves from Charmeleon
+export function matchName(lines, index, text = '', wholeCard) {
+  const out = new Map(), put = (id, s) => { if (s > (out.get(id) || 0)) out.set(id, s); };
+  const maxH = Math.max(1, ...lines.flat().map(w => w.h || 1));
+  const frags = new Set();
   for (const line of lines) {
     const ws = line.map(w => ({ ...w, k: nkey(w.text) }));
-    // skip the word(s) right after "from" ("Evolves from Pikachu")
-    const skip = new Set();
-    ws.forEach((w, i) => { if (w.k === 'from' || w.k === 'evolvesfrom') { skip.add(i + 1); if (ws[i + 2] && ws[i + 2].h < ws[i + 1]?.h * 1.2) skip.add(i + 2); } });
+    const skip = new Set(); // the word(s) right after "from"
+    ws.forEach((w, i) => { if (w.k === 'from' || w.k.endsWith('evolvesfrom')) { skip.add(i + 1); if (ws[i + 2] && ws[i + 2].h < ws[i + 1]?.h * 1.2) skip.add(i + 2); } });
     for (let i = 0; i < ws.length; i++) for (let n = 1; n <= 3 && i + n <= ws.length; n++) {
       const part = ws.slice(i, i + n);
       if ([...Array(n).keys()].some(j => skip.has(i + j))) continue;
       const k = part.map(w => w.k).join('');
       if (k.length < 3 || (n === 1 && NOISE.has(k))) continue;
       const h = Math.max(...part.map(w => w.h || 1)) / maxH;
-      for (const [key, id] of index.keys) {
-        if (Math.abs(key.length - k.length) > 2) continue;
-        const d = key === k ? 0 : lev(k, key);
-        const sim = 1 - d / Math.max(key.length, k.length);
-        if (key.length <= 4 ? d > 0 : sim < 0.75) continue;
-        const score = sim * (wholeCard ? 0.75 + 0.25 * h : 0.55 + 0.45 * h);
-        if (!best || score > best.score + 1e-9 || (Math.abs(score - best.score) < 1e-9 && key.length > best.len)) best = { dex: id, score: sim >= 0.999 && h > 0.6 ? Math.max(score, 0.95) : score, len: key.length, line: line.map(w => w.text).join(' ') };
-      }
+      const m = closest(k, index);
+      if (m) put(m.id, m.sim * (wholeCard ? 0.75 + 0.25 * h : 0.55 + 0.45 * h) + (m.sim >= 0.999 && h > 0.6 ? 0.1 : 0));
+      if (!wholeCard && n === 1 && h >= 0.45 && k.length >= 4 && !NOISE.has(k) && !/\d/.test(k)) frags.add(k);
     }
   }
-  return best;
+  // pieces of a name: how much of each Pokémon's name the fragments cover
+  if (frags.size) for (const [key, id] of index.keys) {
+    if (key.length < 5) continue;
+    const covered = new Uint8Array(key.length); let hit = false;
+    for (const f of frags) { if (f.length > key.length) continue; const at = key.indexOf(f); if (at >= 0) { hit = true; covered.fill(1, at, at + f.length); } }
+    if (!hit) continue;
+    const cov = covered.reduce((a, b) => a + b, 0) / key.length;
+    if (cov >= 0.4) put(id, 0.25 + 0.6 * cov);
+  }
+  // "Evolves from X": the card is one of X's evolutions
+  const ev = String(text).replace(/\s+/g, ' ').match(/evolves?\s*from\s*([A-Za-z'’.\-]+(?:\s[A-Za-z]+)?)/i);
+  if (ev) {
+    const words = ev[1].split(' ');
+    const m = closest(nkey(ev[1]), index) || closest(nkey(words[0]), index);
+    if (m && m.sim >= 0.8) for (const kid of index.kids.get(m.id) || []) put(kid, (out.get(kid) || 0) + 0.45);
+  }
+  for (const [id, s] of out) out.set(id, Math.min(0.99, s));
+  return out;
 }
 
 // "025/165", "TG05/TG30", "SV001/SV122", "SWSH050", "SVP 085"
@@ -226,8 +277,9 @@ export function parseNumber(text) {
 export const normNum = s => String(s ?? '').toUpperCase().replace(/^([A-Z]*)0*(\d)/, '$1$2');
 
 // ---------- TCGdex ----------
-async function getJSON(url) {
-  const r = await fetch(url);
+async function getJSON(url, ms = 15000) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+  const r = await fetch(url, { signal: ctl.signal }).finally(() => clearTimeout(t));
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 }
@@ -247,6 +299,21 @@ export async function tcgSearch(pokemonName) {
   const list = await getJSON(TCG + '/cards?name=' + encodeURIComponent(term));
   const want = nwords(pokemonName);
   return (Array.isArray(list) ? list : []).filter(c => nwords(c.name).includes(want));
+}
+// Cards printed with this number in sets of this size, e.g. 223/197 → Obsidian Flames 223.
+const setCache = new Map();
+export const isPocket = sid => /^(?:[A-Z]\d|P-[A-Z])/.test(sid); // TCG Pocket (digital) sets
+export async function tcgByNumber(store, num, total) {
+  const sets = (await tcgSets(store)).filter(s => s.official === total && !isPocket(s.id)).slice(-6);
+  const n = normNum(num), out = [];
+  await Promise.all(sets.map(async s => {
+    try {
+      if (!setCache.has(s.id)) setCache.set(s.id, getJSON(TCG + '/sets/' + encodeURIComponent(s.id)).catch(e => { setCache.delete(s.id); throw e; }));
+      const full = await setCache.get(s.id);
+      for (const c of full.cards || []) if (normNum(c.localId) === n) out.push({ ...c, sid: s.id, setName: s.name, official: s.official });
+    } catch (e) {}
+  }));
+  return out;
 }
 export const tcgCard = id => getJSON(TCG + '/cards/' + encodeURIComponent(id));
 export const setIdOf = c => c.set?.id || (c.localId && c.id.endsWith('-' + c.localId) ? c.id.slice(0, -c.localId.length - 1) : c.id.replace(/-[^-]*$/, ''));

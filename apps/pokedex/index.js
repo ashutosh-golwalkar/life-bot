@@ -214,7 +214,7 @@ function cardSheet(id) {
 // ---------- scanner ----------
 const scanView = () => ctx.route.app === 'pokedex' && ctx.route.view === 'scan';
 function vScan() {
-  if (sc.step === 'read') return `<div class="pd-readw"><div class="pd-shot"><img src="${sc.shot}" alt=""><i class="pd-line"></i></div>
+  if (sc.step === 'read') return `<div class="pd-readw"><div class="pd-shot${sc.strip ? ' wide' : ''}"><img src="${sc.shot}" alt=""><i class="pd-line"></i></div>
       <p class="pd-stepmsg" id="pdStep">${esc(sc.msg || 'Reading the card…')}</p>
       <div class="acts pad"><button class="btn ghost" id="pdCancel">Cancel</button></div></div>`;
   if (sc.step === 'pick') return pickHTML();
@@ -228,10 +228,12 @@ function vScan() {
       <button class="btn ghost wide" id="pdType">Find by name</button>
       ${sc.camErr !== CAM_NONE ? '<button class="lnk" id="pdRetry">Try the camera again</button>' : ''}
     </div>${lastHTML(last)}`;
+  const num = sc.mode === 'num';
   return `<div class="pd-cam" id="pdCam">
       <video id="pdVid" playsinline muted autoplay></video>
-      <div class="pd-frame" id="pdFrame"><i></i><i></i><i></i><i></i></div>
-      <p class="pd-hint">${sc.camOn ? 'Fit the card inside the frame, then tap the button' : 'Starting camera…'}</p>
+      <div class="pd-frame${num ? ' num' : ''}" id="pdFrame"><i></i><i></i><i></i><i></i></div>
+      <div class="pd-mode"><button data-mode="card" aria-pressed="${!num}">Whole card</button><button data-mode="num" aria-pressed="${num}">Number only</button></div>
+      <p class="pd-hint">${sc.camOn ? (num ? HINT_NUM : HINT) : 'Starting camera…'}</p>
       <button class="ib pd-torch" id="pdTorch" aria-label="Torch" hidden>${I.torch}</button>
     </div>
     <div class="pd-shoot">
@@ -241,14 +243,21 @@ function vScan() {
     </div>${lastHTML(last)}`;
 }
 const lastHTML = c => c ? `<a class="banner pd-last" href="#/pokedex/mon/${c.dex[0]}">${cardImg(c) ? `<img src="${esc(cardImg(c))}" alt="">` : ''}<span><b>Added ${esc(c.name)}</b><br><small>${esc(cardSub(c) || 'to your Pokédex')}</small></span><span class="lnk">View</span></a>` : '';
+const HINT = 'Fill the frame with the card, avoid glare, then tap the button';
+const HINT_NUM = 'Hold the bottom of the card close so the number, like 223/197, fills the box';
 const CAM_NONE = 'This phone or browser can’t use the camera here';
 
 function pickHTML() {
   const p = sc.dex ? mon(sc.dex) : null;
-  const head = `<div class="pd-found">${sc.shot ? `<img class="pd-mini" src="${sc.shot}" alt="">` : ''}
-      ${p ? `<img class="pd-spr" src="${sprite(sc.dex)}" alt="" crossorigin="anonymous"><div><small>${sc.shot ? 'Looks like' : 'Cards of'}</small><b>${esc(p.n)}</b><span class="num">${no4(sc.dex)}</span></div>` : `<div><b>${sc.shot ? 'Couldn’t read the name' : 'Which Pokémon?'}</b><small>${sc.shot ? 'Type the Pokémon on the card.' : 'Type its name or number.'}</small></div>`}
+  const head = `<div class="pd-found">${sc.shot && !sc.strip ? `<img class="pd-mini" src="${sc.shot}" alt="">` : ''}
+      ${p ? `<img class="pd-spr" src="${sprite(sc.dex)}" alt="" crossorigin="anonymous"><div><small>${sc.shot ? 'Looks like' : 'Cards of'}</small><b>${esc(p.n)}</b><span class="num">${no4(sc.dex)}</span></div>` : `<div><b>${sc.shot ? (sc.cands?.length ? 'Not sure which Pokémon' : 'Couldn’t read the name') : 'Which Pokémon?'}</b><small>${sc.shot ? (sc.cands?.length ? 'Pick it below or type its name.' : 'Type the Pokémon on the card.') : 'Type its name or number.'}</small></div>`}
       ${p ? '<button class="lnk" id="pdChange">Change</button>' : ''}</div>`;
-  if (!p || sc.changing) return head + `<div class="pad"><input class="fld" id="pdName" placeholder="Pokémon name or number" autocomplete="off" value="${esc(sc.nameQ || '')}"><div id="pdSugg" class="pd-sugg">${suggHTML(sc.nameQ || '')}</div></div>
+  const cands = (sc.cands || []).filter(c => c.dex !== sc.dex).slice(0, 6);
+  const guess = !p && cands.length ? `<p class="note">Is it one of these?</p><div class="pd-guess">${cands.map(c => `<button class="pd-evo" data-pick="${c.dex}"><img src="${sprite(c.dex)}" alt="" width="96" height="96" crossorigin="anonymous"><b>${esc(mon(c.dex).n)}</b></button>`).join('')}</div><p class="note">Or type its name:</p>` : '';
+  if (!p && sc.hits?.length) return head + `<p class="note">Cards numbered ${esc(sc.num)}/${sc.total}. Which one is yours?</p><div class="pd-cgrid">${sc.hits.map(c => `<button class="pd-ct" data-tcg="${esc(c.id)}">${c.image ? `<img src="${esc(scan.img(c.image))}" alt="" loading="lazy">` : `<span class="pd-noimg">${esc(c.name)}</span>`}<b>${esc(c.name)}</b><small>${esc(c.setName)} · ${esc(c.localId)}/${c.official}</small></button>`).join('')}</div>
+    <div class="acts pad"><button class="lnk" id="pdAgain">${sc.back ? 'Cancel' : 'Scan another card'}</button></div>`;
+  const tip = !p && sc.shot && !sc.strip ? `<div class="banner pd-tip"><span><b>Shiny or full-art card?</b><br><small>Scan just the number at the bottom instead. It finds the exact card.</small></span><button class="btn" id="pdNumMode">Scan number</button></div>` : '';
+  if (!p || sc.changing) return head + tip + guess + `<div class="pad"><input class="fld" id="pdName" placeholder="Pokémon name or number" autocomplete="off" value="${esc(sc.nameQ || '')}"><div id="pdSugg" class="pd-sugg">${suggHTML(sc.nameQ || '')}</div></div>
     <div class="acts pad"><button class="btn ghost" id="pdAgain">${sc.back ? 'Cancel' : 'Scan again'}</button></div>`;
   let body;
   if (sc.err) body = `<div class="empty">${esc(sc.err)}<br><br><button class="btn ghost" id="pdRetryNet">Try again</button></div>`;
@@ -258,9 +267,9 @@ function pickHTML() {
       ${c.score >= 3 ? '<span class="pd-rib">Best match</span>' : c.score >= 2 ? '<span class="pd-rib alt">Same number</span>' : ''}
       ${c.image ? `<img src="${esc(scan.img(c.image))}" alt="" loading="lazy">` : `<span class="pd-noimg">${esc(c.name)}</span>`}
       <b>${esc(c.setName)}</b><small>${esc(c.name)} · ${esc(c.localId)}${c.official ? '/' + c.official : ''}</small></button>`).join('')}</div>
-      <div class="empty" id="pdNoNum" hidden>No ${esc(p.n)} card with that number. Clear the number to see all.</div>`;
-  return head + `<div class="pd-numrow pad"><label for="pdNum">Card number</label><input class="fld" id="pdNum" value="${esc(sc.num || '')}" placeholder="e.g. 25" autocomplete="off" inputmode="text">${sc.total ? `<span>/ ${sc.total}</span>` : ''}</div>
-    <p class="note">Tap your card${sc.results?.length ? ` · ${sc.results.length} ${esc(p.n)} cards` : ''}.</p>
+`;
+  return head + `<div class="pd-numrow pad"><label for="pdNum">Card number</label><input class="fld" id="pdNum" value="${esc(sc.num || '')}" placeholder="e.g. 223" autocomplete="off" inputmode="text">${sc.total ? `<span>/ ${sc.total}</span>` : ''}</div>
+    <p class="note" id="pdNumNote"></p>
     ${body}
     <div class="acts pad"><button class="btn ghost" id="pdOwn">Not listed? Add it anyway</button></div>
     <div class="acts pad" style="margin-top:4px"><button class="lnk" id="pdAgain">${sc.back ? 'Cancel' : 'Scan another card'}</button></div>`;
@@ -274,9 +283,12 @@ function suggHTML(q) {
   return hits.slice(0, 8).map(([, id]) => `<button class="item" data-pick="${id}"><img src="${sprite(id)}" alt="" width="48" height="48" crossorigin="anonymous"><span class="t"><b>${esc(mon(id).n)}</b><small>${no4(id)}</small></span></button>`).join('') || '<p class="note">No Pokémon with that name.</p>';
 }
 function filterNum(el) {
-  const n = scan.normNum(sc.num?.trim()); let any = false;
-  for (const t of el.querySelectorAll('.pd-ct')) { const ok = !n || t.dataset.num === n; t.hidden = !ok; if (ok) any = true; }
-  const m = el.querySelector('#pdNoNum'); if (m) m.hidden = any;
+  const n = scan.normNum(sc.num?.trim()), tiles = [...el.querySelectorAll('.pd-ct')];
+  const any = !n || tiles.some(t => t.dataset.num === n);
+  for (const t of tiles) t.hidden = any && !!n && t.dataset.num !== n;
+  const note = el.querySelector('#pdNumNote'), p = sc.dex && mon(sc.dex);
+  if (note && p && tiles.length) note.textContent = !n ? `${tiles.length} ${p.n} cards, including special and full arts. Type the number printed at the bottom of your card to jump to it.`
+    : any ? `Showing ${p.n} cards numbered ${sc.num.trim()}. Clear the number to see all ${tiles.length}.` : `No ${p.n} card numbered ${sc.num.trim()}, so all ${tiles.length} are shown.`;
 }
 
 async function startCam(el) {
@@ -285,7 +297,7 @@ async function startCam(el) {
   try {
     const st = await scan.startCamera(v);
     if (!scanView() || sc.step !== 'camera' || !v.isConnected) { scan.stopCamera(); return; }
-    sc.camOn = true; const h = el.querySelector('.pd-hint'); if (h) h.textContent = 'Fit the card inside the frame, then tap the button';
+    sc.camOn = true; const h = el.querySelector('.pd-hint'); if (h) h.textContent = sc.mode === 'num' ? HINT_NUM : HINT;
     const track = st.getVideoTracks()[0];
     if (track?.getCapabilities?.().torch) { const b = el.querySelector('#pdTorch'); b.hidden = false; let on = false; b.onclick = () => { on = !on; track.applyConstraints({ advanced: [{ torch: on }] }).catch(() => {}); b.classList.toggle('on', on); }; }
     scan.warmUp(); // load the card reader while the card is lined up
@@ -299,7 +311,7 @@ async function startCam(el) {
 async function read(canvas) {
   scan.stopCamera();
   const tok = sc.tok = ++TOK;
-  sc = { ...sc, step: 'read', shot: canvas.toDataURL('image/jpeg', 0.8), canvas, msg: '', camOn: false, last: null };
+  sc = { ...sc, step: 'read', shot: canvas.toDataURL('image/jpeg', 0.8), canvas, msg: '', camOn: false, last: null, strip: false };
   ctx.refresh();
   let r = null;
   try {
@@ -309,10 +321,51 @@ async function read(canvas) {
     ctx.toast(e.message === 'offline' ? 'The card reader needs internet the first time. Pick the Pokémon instead.' : 'Couldn’t read the card. Pick the Pokémon instead.');
   }
   if (sc.tok !== tok || !scanView()) return;
-  openPick(r?.dex || null, { num: r?.num || '', total: r?.total || null });
+  const extra = { num: r?.num || '', total: r?.total || null, cands: r?.cands || [] };
+  // The number and set size (e.g. 223/197) find the exact card even when the name can't be read.
+  if (r?.num && r?.total) {
+    sc.msg = 'Looking up card ' + r.num + '/' + r.total + '…'; const s = document.getElementById('pdStep'); if (s) s.textContent = sc.msg;
+    const hits = (await scan.tcgByNumber(ctx.store, r.num, r.total).catch(() => [])).map(h => ({ ...h, dex: dexOfName(h.name) })).filter(h => h.dex);
+    if (sc.tok !== tok || !scanView()) return;
+    const named = hits.find(h => extra.cands.some(c => c.dex === h.dex)) || (hits.length === 1 || !extra.cands.length ? hits[0] : null);
+    if (named) return openPick(named.dex, extra);
+  }
+  if (r?.dex && r.score >= 0.8) return openPick(r.dex, extra);
+  openPick(null, extra);
+}
+// The Pokémon a card is of, from its name: "Charizard ex" → 6, "Alolan Raichu" → 26 (longest name that fits).
+let NW = null;
+function dexOfName(name) {
+  NW ||= DEX.map(p => scan.nwords(p.n));
+  const w = scan.nwords(name); let best = 0;
+  NW.forEach((k, i) => { if (w.includes(k) && (!best || k.length > NW[best - 1].length)) best = i + 1; });
+  return best;
+}
+async function readNum(canvas) {
+  scan.stopCamera();
+  const tok = sc.tok = ++TOK;
+  sc = { ...sc, step: 'read', shot: canvas.toDataURL('image/jpeg', 0.8), canvas: null, msg: '', camOn: false, last: null, strip: true };
+  ctx.refresh();
+  const say = m => { sc.msg = m; const s = document.getElementById('pdStep'); if (s && sc.tok === tok) s.textContent = m; };
+  let r = null;
+  try { r = await scan.readNumber(canvas, say); } catch (e) { r = null; }
+  if (sc.tok !== tok || !scanView()) return;
+  const back = (msg) => { sc = { step: 'camera', mode: 'num', back: sc.back }; ctx.refresh(); ctx.toast(msg); };
+  if (!r) return back('Couldn’t read the number. Hold it a little closer and steady, then try again.');
+  if (!r.total) return back(`Read “${r.num}” but not the set size after the slash. Try again with the whole number in the box.`);
+  say(`Looking up card ${r.num}/${r.total}…`);
+  let hits;
+  try { hits = (await scan.tcgByNumber(ctx.store, r.num, r.total)).map(h => ({ ...h, dex: dexOfName(h.name) })); }
+  catch (e) { if (sc.tok === tok) back('Couldn’t reach the card database. Check your internet and try again.'); return; }
+  if (sc.tok !== tok || !scanView()) return;
+  const mons = hits.filter(h => h.dex);
+  if (!hits.length) return back(`No card numbered ${r.num}/${r.total} found. Check the number and try again, or use Find by name.`);
+  if (!mons.length) return back(`${r.num}/${r.total} is ${hits[0].name}, which isn’t a Pokémon card.`);
+  if (mons.length === 1 || new Set(mons.map(h => h.dex)).size === 1) return openPick(mons[0].dex, { num: r.num, total: r.total, cands: [] });
+  openPick(null, { num: r.num, total: r.total, cands: [], hits: mons });
 }
 function openPick(dex, extra = {}, quiet) {
-  sc = { ...sc, step: 'pick', dex, results: null, err: '', changing: false, nameQ: '', ...extra };
+  sc = { ...sc, step: 'pick', dex, results: null, err: '', changing: false, nameQ: '', hits: null, ...extra };
   if (dex) loadCards();
   if (!quiet) ctx.refresh();
 }
@@ -327,7 +380,7 @@ async function loadCards() {
     sc.results = list.map(c => {
       const sid = scan.setIdOf(c), s = byId.get(sid), nm = !!n && scan.normNum(c.localId) === n, tm = !!sc.total && s?.official === sc.total;
       return { ...c, sid, setName: s?.name || sid, official: s?.official || null, score: (nm ? 2 : 0) + (nm && tm ? 2 : 0), ord: order.get(sid) ?? -1 };
-    }).filter(c => !/^(?:[A-Z]\d|P-[A-Z])/.test(c.sid)) // leave out TCG Pocket (digital) sets
+    }).filter(c => !scan.isPocket(c.sid)) // leave out TCG Pocket (digital) sets
       .sort((a, b) => b.score - a.score || b.ord - a.ord);
   } catch (e) {
     if (sc.tok !== tok) return;
@@ -337,7 +390,8 @@ async function loadCards() {
 }
 
 function finishChips(variants, cur) {
-  const opts = Object.keys(FINISH).filter(k => !variants || variants[k]);
+  const has = Array.isArray(variants) ? k => variants.some(v => v.type === k) : k => variants[k];
+  const opts = Object.keys(FINISH).filter(k => !variants || has(k));
   if (!opts.length) opts.push('normal');
   if (!opts.includes(cur)) cur = opts[0];
   return `<span class="lbl">Finish</span><div class="chips" id="aFin">${opts.map(k => `<button type="button" class="chip" data-fin="${k}" aria-pressed="${k === cur}">${FINISH[k]}</button>`).join('')}</div>`;
@@ -357,7 +411,7 @@ async function addTcg(brief) {
   const base = { tcg: brief.id, name: brief.name, set: brief.setName, setId: brief.sid, num: brief.localId, total: brief.official, img: brief.image || null };
   const draw = (full) => {
     const variants = full?.variants, dexIds = (full?.dexId || []).filter(d => d >= 1 && d <= DEX.length);
-    const dex = dexIds.length ? dexIds : [sc.dex];
+    const dex = dexIds.length ? dexIds : [sc.dex || brief.dex];
     const info = { ...base, rarity: full?.rarity || '', dex, set: full?.set?.name || base.set, total: full?.set?.cardCount?.official || base.total };
     ctx.sheet.open(`<div class="pd-sheetcard">${info.img ? `<img src="${esc(scan.img(info.img, 'high'))}" alt="">` : `<span class="pd-noimg">${esc(info.name)}</span>`}</div>
       <h3>${esc(info.name)}</h3><p class="sub">${esc([info.set, numText(info), info.rarity].filter(Boolean).join(' · '))}</p>
@@ -398,21 +452,23 @@ function addCard(info) {
 
 function bindScan(el) {
   if (sc.step === 'camera' && !sc.camErr) startCam(el);
-  if (sc.step === 'pick' && sc.num) filterNum(el);
+  if (sc.step === 'pick' && sc.results) filterNum(el);
   el.onclick = e => {
     const t = e.target;
     if (t.closest('#pdSnap') || t.closest('#pdFrame')) {
       const c = scan.grabFrame(el.querySelector('#pdVid'), el.querySelector('#pdFrame'));
       if (!c) return ctx.toast('The camera isn’t ready yet');
-      read(c);
+      if (sc.mode === 'num') readNum(c); else read(c);
     }
-    if (t.closest('#pdCancel') || t.closest('#pdAgain')) { const back = sc.back; ++TOK; sc = { step: 'camera' }; if (back) ctx.go(back); else ctx.refresh(); }
+    if (t.closest('#pdCancel') || t.closest('#pdAgain')) { const back = sc.back, mode = sc.mode; ++TOK; sc = { step: 'camera', mode }; if (back) ctx.go(back); else ctx.refresh(); }
+    const md = t.closest('[data-mode]'); if (md) { sc.mode = md.dataset.mode; ctx.refresh(); return; }
+    if (t.closest('#pdNumMode')) { const back = sc.back; ++TOK; sc = { step: 'camera', mode: 'num', back }; ctx.refresh(); return; }
     if (t.closest('#pdType')) openPick(null, { shot: null, canvas: null, num: '', total: null });
     if (t.closest('#pdRetry')) { sc.camErr = ''; ctx.refresh(); }
     if (t.closest('#pdChange')) { sc.changing = true; ctx.refresh(); setTimeout(() => document.getElementById('pdName')?.focus(), 50); }
     const pk = t.closest('[data-pick]'); if (pk) openPick(+pk.dataset.pick);
     if (t.closest('#pdRetryNet')) { loadCards(); ctx.refresh(); }
-    const ct = t.closest('[data-tcg]'); if (ct) addTcg(sc.results.find(r => r.id === ct.dataset.tcg));
+    const ct = t.closest('[data-tcg]'); if (ct) addTcg((sc.results || []).find(r => r.id === ct.dataset.tcg) || (sc.hits || []).find(r => r.id === ct.dataset.tcg));
     if (t.closest('#pdOwn')) addOwn();
   };
   el.oninput = e => {

@@ -137,3 +137,14 @@
 .pd-sugg .item img{width:48px;height:48px;image-rendering:pixelated}
 .pd-loading{animation:pdpulse 1.2s ease-in-out infinite alternate}
 @keyframes pdpulse{from{opacity:.5}}
+.pd-guess{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:0 12px}
+.pd-guess .pd-evo{border:0;background:var(--card);margin:0;min-width:0}
+.pd-frame.num{height:auto;width:88%;max-width:none;aspect-ratio:4/1;top:50%}
+.pd-mode{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;background:rgb(0 0 0/.5);border-radius:20px;padding:3px}
+.pd-mode button{border:0;background:none;color:#fff;font:600 13px Inter,system-ui,sans-serif;padding:7px 12px;border-radius:17px;white-space:nowrap}
+.pd-mode button[aria-pressed=true]{background:#fff;color:#000}
+.pd-torch{top:56px}
+.pd-tip{flex-wrap:nowrap;align-items:center}
+.pd-tip span{flex:1}.pd-tip small{color:var(--mute)}
+.pd-tip .btn{flex:none;padding:0 14px;min-height:40px}
+.pd-shot.wide{width:min(92vw,520px)}
