@@ -68,6 +68,8 @@ Commit to `main` (the deploy workflow publishes it) and bump `VERSION` in `sw.js
 - **Find by name** skips the camera. Pokédex data comes from [PokéAPI](https://pokeapi.co); to rebuild `dex.json` when new Pokémon arrive, run `python3 tools/build-pokedex.py <pokeapi>/data/v2/csv apps/pokedex/dex.json`.
 
 ## Your data
+- **Delete data** (Settings): delete one app’s data or everything. Every delete asks for a delete password, set on the phone and stored only as a salted hash outside the app data, so backups and erases don’t include it. It can’t be recovered; clearing the site’s data in the browser removes everything.
+
 - Saved in the browser's IndexedDB for `ashutosh-golwalkar.github.io`, never uploaded.
 - **Settings → Download backup** saves one file with every app's data. **Restore** brings it back on any phone, and old Spare backups work too.
 - On first launch, data from the standalone Spare app on the same phone is brought over automatically.

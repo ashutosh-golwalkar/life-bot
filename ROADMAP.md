@@ -12,6 +12,7 @@ What's live, what's next, and what's parked for later. Update this file whenever
 | 2.3 | **Money in** (paybacks, refunds, cashback…) that adds back to what's left; **default sharing** choice for new items in Settings |
 | 2.4 | Income is added as **Money in → Salary** (no income box on the Month screen); earlier income figures converted to Salary entries |
 | 2.5 | Month screen shows each team member's **left to spend**; each person opts in to share only that one number |
+| 2.7 | Settings: delete each app’s data separately; a delete password is asked for before any delete |
 | 2.6 | **Pokédex**: all 1,025 Pokémon with details, scan Pokémon cards with the camera (on-phone text reading + TCGdex card database), cards listed under each Pokémon, My cards view |
 
 ## Up next (web app)

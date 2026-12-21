@@ -64,5 +64,9 @@ export async function replaceAll(obj) {
   for (const k of [...cache.keys()]) { cache.delete(k); await persist(k, undefined); }
   for (const [k, v] of Object.entries(obj || {})) { cache.set(k, v); await persist(k, v); }
 }
+// Deletes one app's data (every "<appId>:" key), leaving the other apps alone.
+export async function removeApp(ns) {
+  for (const k of [...cache.keys()]) if (k.startsWith(ns + ':')) { cache.delete(k); await persist(k, undefined); }
+}
 export const storeMode = () => mode;
 export async function isPersisted() { try { return !!(await navigator.storage?.persisted?.()); } catch (e) { return false; } }

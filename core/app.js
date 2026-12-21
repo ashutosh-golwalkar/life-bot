@@ -1,10 +1,10 @@
 // Life Bot shell: routing, side menu, home, settings, backup.
 import apps from '../apps/registry.js';
-import { openStore, scoped, dumpAll, replaceAll, storeMode, isPersisted } from './store.js';
+import { openStore, scoped, dumpAll, replaceAll, removeApp, storeMode, isPersisted } from './store.js';
 import { $, esc, toast, sheet, today, initials } from './ui.js';
 import * as cloud from './cloud.js';
 
-const VERSION = '2.6.3';
+const VERSION = '2.7.0';
 const main = $('#main'), tabsEl = $('#tabs'), drawer = $('#drawer');
 const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -171,7 +171,12 @@ async function renderSettings() {
       <label class="btn ghost wide" style="cursor:pointer">Choose backup file<input type="file" id="rFile" accept=".json,.txt,application/json,text/plain" hidden></label>
       <textarea class="fld" id="rPaste" style="margin-top:10px" placeholder="…or paste backup text here"></textarea>
       <button class="btn ghost wide" id="rPasteBtn" style="margin-top:8px">Restore pasted backup</button></div>
-    <div class="set"><h3>Erase everything</h3><p>Deletes all Life Bot data from this phone.</p><button class="btn danger" id="eraseBtn">Erase all data</button></div>
+    <div class="sec"><h2>Delete data</h2><p class="sub">Every delete asks for your delete password. Shared items in your team aren’t affected.</p></div>
+    <div class="set"><h3>Delete password</h3><p>${pw.has() ? 'Set. It’s asked for before any data is deleted.' : 'Not set yet. You’ll be asked to set one before deleting anything.'}</p>
+      <button class="btn ghost" id="pwSet">${pw.has() ? 'Change password' : 'Set password'}</button></div>
+    <div class="set"><h3>Delete one app’s data</h3><p>Only that app is cleared. Other apps keep their data.</p>
+      <div>${apps.map(a => `<div class="item" style="min-height:56px"><span class="dot">${a.icon}</span><span class="t"><b>${esc(a.name)}</b><small>${esc(a.desc || '')}</small></span><button class="lnk" data-delapp="${esc(a.id)}" style="color:var(--red)">Delete</button></div>`).join('')}</div></div>
+    <div class="set"><h3>Erase everything</h3><p>Deletes every app’s data from this phone.</p><button class="btn danger" id="eraseBtn">Erase all data</button></div>
     <p class="note">Life Bot ${VERSION}</p>`;
   for (const [id, v] of keep) { const el = $('#' + id); if (el) el.value = v; }
   isPersisted().then(p => { if (p && storeMode() === 'idb' && $('#stStatus')) $('#stStatus').textContent = where + ' Protected from automatic clean-up.'; });
@@ -181,7 +186,9 @@ async function renderSettings() {
     if (id === 'bDown') download();
     if (id === 'bCopy') { try { await navigator.clipboard.writeText(backupText()); toast('Backup copied'); } catch (err) { const t = $('#rPaste'); t.value = backupText(); t.select(); toast('Select all and copy the text'); } }
     if (id === 'rPasteBtn') restoreText($('#rPaste').value);
-    if (id === 'eraseBtn') sheet.confirm('Erase all data?', 'Every app’s data will be deleted from this phone. Download a backup first if you might want it back. Shared items in your team aren’t affected.', 'Erase everything', async () => { await replaceAll({}); await initApps(); toast('All data erased'); go('#/'); });
+    if (id === 'eraseBtn') guardedDelete('Erase all data?', 'Every app’s data will be deleted from this phone. Download a backup first if you might want it back. Shared items in your team aren’t affected.', 'Erase everything', async () => { await replaceAll({}); await initApps(); toast('All data erased'); go('#/'); });
+    if (b.dataset.delapp) { const a = apps.find(x => x.id === b.dataset.delapp); if (a) guardedDelete('Delete ' + a.name + ' data?', 'All of ' + a.name + '’s data on this phone will be deleted. Other apps aren’t touched. Download a backup first if you might want it back.', 'Delete ' + a.name + ' data', async () => { await removeApp(a.id); try { await a.init(ctxFor(a)); } catch (err) { console.error(a.id, err); } toast(a.name + ' data deleted'); renderSettings(); }); }
+    if (id === 'pwSet') setPasswordSheet(pw.has());
     // sharing
     if (id === 'cSign') busy(b, () => cloud.signIn());
     if (id === 'cOut') sheet.confirm('Sign out?', 'Shared items stop syncing on this phone until you sign in again. Nothing is deleted.', 'Sign out', () => cloud.signOut());
@@ -204,6 +211,70 @@ async function renderSettings() {
   };
   main.onchange = e => { if (e.target.id === 'rFile' && e.target.files[0]) e.target.files[0].text().then(restoreText); };
 }
+// ---------- delete password ----------
+// Kept outside the data store (so backups, restores and erases don't touch it), as a salted PBKDF2 hash.
+const PWKEY = 'lifebot.deletePassword';
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const pw = {
+  get() { try { return JSON.parse(localStorage.getItem(PWKEY)); } catch (e) { return null; } },
+  has() { return !!pw.get()?.hash; },
+  async hash(text, salt, iter) {
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(text), 'PBKDF2', false, ['deriveBits']);
+    return b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: Uint8Array.from(atob(salt), c => c.charCodeAt(0)), iterations: iter }, key, 256));
+  },
+  async set(text) {
+    const salt = b64(crypto.getRandomValues(new Uint8Array(16))), iter = 200000;
+    localStorage.setItem(PWKEY, JSON.stringify({ salt, iter, hash: await pw.hash(text, salt, iter) }));
+  },
+  async check(text) { const p = pw.get(); return !!p && (await pw.hash(text, p.salt, p.iter)) === p.hash; },
+};
+let pwFails = 0, pwLockUntil = 0;
+const FORGOT = 'Forgot it? Life Bot can’t recover it. Clearing this site’s data in your browser settings removes everything, including the password.';
+
+// Ask for the delete password, then run fn. If no password exists yet, set one first.
+function guardedDelete(title, body, label, fn) {
+  if (!pw.has()) return setPasswordSheet(false, () => guardedDelete(title, body, label, fn), 'Set a delete password first. It will be asked for before any data is deleted.');
+  sheet.open(`<h3>${esc(title)}</h3><p class="sub">${esc(body)}</p>
+    <form id="gdF"><label class="lbl" for="gdP">Delete password</label><input class="fld" type="password" id="gdP" autocomplete="current-password" required>
+    <p class="sub" id="gdE" style="color:var(--red);min-height:1.2em;margin:6px 0 0"></p>
+    <div class="acts"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn danger">${esc(label)}</button></div></form>
+    <p class="note" style="margin:10px 0 0">${esc(FORGOT)}</p>`, p => {
+    p.querySelector('#gdF').onsubmit = async e => {
+      e.preventDefault();
+      const err = p.querySelector('#gdE'), btn = p.querySelector('.btn.danger');
+      const wait = Math.ceil((pwLockUntil - Date.now()) / 1000);
+      if (wait > 0) { err.textContent = `Too many wrong tries. Try again in ${wait} s.`; return; }
+      btn.disabled = true;
+      const ok = await pw.check(p.querySelector('#gdP').value);
+      btn.disabled = false;
+      if (!ok) {
+        pwFails++; if (pwFails >= 5) { pwLockUntil = Date.now() + 30000; pwFails = 0; }
+        err.textContent = 'That password isn’t right.'; p.querySelector('#gdP').select(); return;
+      }
+      pwFails = 0; sheet.close(); fn();
+    };
+  });
+}
+function setPasswordSheet(change, then, intro) {
+  sheet.open(`<h3>${change ? 'Change delete password' : 'Set a delete password'}</h3><p class="sub">${esc(intro || 'Asked for before any data is deleted, so nothing is erased by accident. It stays on this phone only.')}</p>
+    <form id="psF">${change ? '<label class="lbl" for="psO">Current password</label><input class="fld" type="password" id="psO" autocomplete="current-password" required>' : ''}
+    <label class="lbl" for="psN">${change ? 'New password' : 'Password'}</label><input class="fld" type="password" id="psN" autocomplete="new-password" minlength="4" required>
+    <label class="lbl" for="psR">Type it again</label><input class="fld" type="password" id="psR" autocomplete="new-password" minlength="4" required>
+    <p class="sub" id="psE" style="color:var(--red);min-height:1.2em;margin:6px 0 0"></p>
+    <div class="acts"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Save password</button></div></form>
+    ${change ? `<p class="note" style="margin:10px 0 0">${esc(FORGOT)}</p>` : ''}`, p => {
+    p.querySelector('#psF').onsubmit = async e => {
+      e.preventDefault();
+      const err = p.querySelector('#psE'), n = p.querySelector('#psN').value;
+      if (change && !(await pw.check(p.querySelector('#psO').value))) { err.textContent = 'The current password isn’t right.'; return; }
+      if (n.length < 4) { err.textContent = 'Use at least 4 characters.'; return; }
+      if (n !== p.querySelector('#psR').value) { err.textContent = 'The two passwords don’t match.'; return; }
+      await pw.set(n); sheet.close(); toast(change ? 'Delete password changed' : 'Delete password set');
+      if (then) then(); else if (location.hash === '#/settings') renderSettings();
+    };
+  });
+}
+
 async function copyLink() { try { await navigator.clipboard.writeText(cloud.inviteLink()); toast('Invite link copied'); } catch (e) { const el = $('#cLink'); el?.select(); toast('Select the link and copy it'); } }
 const backupText = () => JSON.stringify({ app: 'life-bot', v: 1, exported: new Date().toISOString(), data: dumpAll() });
 async function download() {
