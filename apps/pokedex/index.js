@@ -52,11 +52,14 @@ const cardsOf = id => S.cards.filter(c => c.dex.includes(id)).sort((a, b) => b.a
 const totalCards = () => S.cards.reduce((s, c) => s + c.qty, 0);
 const cardImg = (c, q = 'low') => c.img ? scan.img(c.img, q) : c.photo || '';
 const numText = c => c.num ? c.num + (c.total ? '/' + String(c.total).padStart(String(c.num).replace(/\D/g, '').length, '0') : '') : '';
+// A card picture, or (when the card database has none, or it fails to load) the Pokémon's artwork with the card name.
+const noPic = (name, dex) => `<span class="pd-noimg">${dex ? `<i style="background-image:url('${art(dex)}')"></i>` : ''}<b>${esc(name)}</b><small>No picture in the card database</small></span>`;
+const pic = (src, name, dex, lazy = true) => src ? `<img class="pd-cimg" src="${esc(src)}" alt="" ${lazy ? 'loading="lazy"' : ''} data-name="${esc(name)}" data-dex="${dex || ''}">` : noPic(name, dex);
 const cardSub = c => [c.set, numText(c)].filter(Boolean).join(' · ');
 function cardTile(c, showMon) {
   const src = cardImg(c);
   return `<button class="pd-card" data-card="${esc(c.id)}">
-    ${src ? `<img src="${esc(src)}" alt="" loading="lazy">` : `<span class="pd-noimg">${esc(c.name)}</span>`}
+    ${pic(src, c.name, c.dex[0])}
     ${c.qty > 1 ? `<span class="pd-cq">×${c.qty}</span>` : '<span class="pd-cq" hidden></span>'}
     <b>${esc(showMon ? c.name : c.set || c.name)}</b><small>${esc(showMon ? cardSub(c) : [numText(c), c.finish && c.finish !== 'normal' ? FINISH[c.finish] : ''].filter(Boolean).join(' · '))}</small>
   </button>`;
@@ -187,12 +190,18 @@ function cardSheet(id) {
   const big = cardImg(c, 'high');
   const rows = [['Set', c.set], ['Number', numText(c)], ['Rarity', c.rarity], ['Finish', FINISH[c.finish]], ['Pokédex', c.dex.map(d => no4(d) + ' ' + (mon(d)?.n || '')).join(', ')], ['Added', new Date(c.added).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })]].filter(r => r[1]);
   const onMon = ctx.route.view === 'mon';
-  ctx.sheet.open(`<div class="pd-sheetcard">${big ? `<img src="${esc(big)}" alt="">` : `<span class="pd-noimg">${esc(c.name)}</span>`}</div>
+  ctx.sheet.open(`<div class="pd-sheetcard">${pic(big, c.name, c.dex[0], false)}</div>
+    ${!c.img ? `<div class="acts" style="margin:-4px 0 10px"><label class="btn ghost">${c.photo ? 'Change photo' : 'Add your photo'}<input type="file" accept="image/*" id="cPhoto" hidden></label></div>` : ''}
     <h3>${esc(c.name)}</h3>
     <div class="rows" style="margin:0">${rows.map(([a, b]) => `<div class="row"><span>${esc(a)}</span><span>${esc(b)}</span></div>`).join('')}
       <div class="row"><span>Copies</span><span class="pd-step"><button type="button" class="ib" data-q="-1" aria-label="One fewer">−</button><b class="num" id="cQty">${c.qty}</b><button type="button" class="ib" data-q="1" aria-label="One more">+</button></span></div></div>
     ${!onMon ? `<div class="chips" style="margin-top:14px">${c.dex.map(d => `<a class="chip pd-chipl" href="#/pokedex/mon/${d}">See ${esc(mon(d)?.n || no4(d))} in the Pokédex</a>`).join('')}</div>` : ''}
     <div class="acts"><button class="btn danger" id="cDel">Remove</button><button class="btn" id="cDone">Done</button></div>`, p => {
+    p.onchange = async e => {
+      if (e.target.id !== 'cPhoto' || !e.target.files[0]) return;
+      try { c.photo = scan.thumb(await scan.fileToCanvas(e.target.files[0])); save(); ctx.sheet.close(); ctx.refresh(); ctx.toast('Photo added'); }
+      catch (err) { ctx.toast('Couldn’t open that photo'); }
+    };
     p.onclick = e => {
       const q = e.target.closest('[data-q]');
       if (q) {
@@ -254,7 +263,7 @@ function pickHTML() {
       ${p ? '<button class="lnk" id="pdChange">Change</button>' : ''}</div>`;
   const cands = (sc.cands || []).filter(c => c.dex !== sc.dex).slice(0, 6);
   const guess = !p && cands.length ? `<p class="note">Is it one of these?</p><div class="pd-guess">${cands.map(c => `<button class="pd-evo" data-pick="${c.dex}"><img src="${sprite(c.dex)}" alt="" width="96" height="96" crossorigin="anonymous"><b>${esc(mon(c.dex).n)}</b></button>`).join('')}</div><p class="note">Or type its name:</p>` : '';
-  if (!p && sc.hits?.length) return head + `<p class="note">Cards numbered ${esc(sc.num)}/${sc.total}. Which one is yours?</p><div class="pd-cgrid">${sc.hits.map(c => `<button class="pd-ct" data-tcg="${esc(c.id)}">${c.image ? `<img src="${esc(scan.img(c.image))}" alt="" loading="lazy">` : `<span class="pd-noimg">${esc(c.name)}</span>`}<b>${esc(c.name)}</b><small>${esc(c.setName)} · ${esc(c.localId)}/${c.official}</small></button>`).join('')}</div>
+  if (!p && sc.hits?.length) return head + `<p class="note">Cards numbered ${esc(sc.num)}/${sc.total}. Which one is yours?</p><div class="pd-cgrid">${sc.hits.map(c => `<button class="pd-ct" data-tcg="${esc(c.id)}">${pic(c.image && scan.img(c.image), c.name, c.dex)}<b>${esc(c.name)}</b><small>${esc(c.setName)} · ${esc(c.localId)}/${c.official}</small></button>`).join('')}</div>
     <div class="acts pad"><button class="lnk" id="pdAgain">${sc.back ? 'Cancel' : 'Scan another card'}</button></div>`;
   const tip = !p && sc.shot && !sc.strip ? `<div class="banner pd-tip"><span><b>Shiny or full-art card?</b><br><small>Scan just the number at the bottom instead. It finds the exact card.</small></span><button class="btn" id="pdNumMode">Scan number</button></div>` : '';
   if (!p || sc.changing) return head + tip + guess + `<div class="pad"><input class="fld" id="pdName" placeholder="Pokémon name or number" autocomplete="off" value="${esc(sc.nameQ || '')}"><div id="pdSugg" class="pd-sugg">${suggHTML(sc.nameQ || '')}</div></div>
@@ -265,7 +274,7 @@ function pickHTML() {
   else if (!sc.results.length) body = `<div class="empty">No ${esc(p.n)} cards found in the card database.</div>`;
   else body = `<div class="pd-cgrid" id="pdRes">${sc.results.map(c => `<button class="pd-ct${c.score >= 3 ? ' best' : ''}" data-tcg="${esc(c.id)}" data-num="${esc(scan.normNum(c.localId))}">
       ${c.score >= 3 ? '<span class="pd-rib">Best match</span>' : c.score >= 2 ? '<span class="pd-rib alt">Same number</span>' : ''}
-      ${c.image ? `<img src="${esc(scan.img(c.image))}" alt="" loading="lazy">` : `<span class="pd-noimg">${esc(c.name)}</span>`}
+      ${pic(c.image && scan.img(c.image), c.name, sc.dex)}
       <b>${esc(c.setName)}</b><small>${esc(c.name)} · ${esc(c.localId)}${c.official ? '/' + c.official : ''}</small></button>`).join('')}</div>
 `;
   return head + `<div class="pd-numrow pad"><label for="pdNum">Card number</label><input class="fld" id="pdNum" value="${esc(sc.num || '')}" placeholder="e.g. 223" autocomplete="off" inputmode="text">${sc.total ? `<span>/ ${sc.total}</span>` : ''}</div>
@@ -413,7 +422,8 @@ async function addTcg(brief) {
     const variants = full?.variants, dexIds = (full?.dexId || []).filter(d => d >= 1 && d <= DEX.length);
     const dex = dexIds.length ? dexIds : [sc.dex || brief.dex];
     const info = { ...base, rarity: full?.rarity || '', dex, set: full?.set?.name || base.set, total: full?.set?.cardCount?.official || base.total };
-    ctx.sheet.open(`<div class="pd-sheetcard">${info.img ? `<img src="${esc(scan.img(info.img, 'high'))}" alt="">` : `<span class="pd-noimg">${esc(info.name)}</span>`}</div>
+    ctx.sheet.open(`<div class="pd-sheetcard">${info.img ? pic(scan.img(info.img, 'high'), info.name, dex[0], false) : sc.canvas ? `<img src="${sc.shot}" alt="">` : noPic(info.name, dex[0])}</div>
+      ${!info.img && sc.canvas ? '<p class="sub" style="text-align:center">No picture in the card database, so your scan will be used.</p>' : ''}
       <h3>${esc(info.name)}</h3><p class="sub">${esc([info.set, numText(info), info.rarity].filter(Boolean).join(' · '))}</p>
       ${dex.length > 1 ? `<p class="sub">Counts for ${dex.map(d => esc(mon(d).n)).join(' and ')} in your Pokédex.</p>` : ''}
       ${full ? '' : '<p class="sub">Loading card details…</p>'}
@@ -442,7 +452,8 @@ function addCard(info) {
   const before = JSON.stringify(S.cards);
   let c = info.tcg && S.cards.find(x => x.tcg === info.tcg && x.finish === info.finish);
   if (c) c.qty += info.qty;
-  else { c = { id: uid(), tcg: info.tcg, name: info.name, dex: info.dex, set: info.set || '', setId: info.setId || '', num: info.num || '', total: info.total || null, rarity: info.rarity || '', img: info.img || null, photo: info.photo || null, finish: info.finish, qty: info.qty, added: Date.now() }; S.cards.push(c); }
+  else { if (!info.img && !info.photo && sc.canvas) info.photo = scan.thumb(sc.canvas);
+    c = { id: uid(), tcg: info.tcg, name: info.name, dex: info.dex, set: info.set || '', setId: info.setId || '', num: info.num || '', total: info.total || null, rarity: info.rarity || '', img: info.img || null, photo: info.photo || null, finish: info.finish, qty: info.qty, added: Date.now() }; S.cards.push(c); }
   save();
   const back = sc.back;
   sc = { step: 'camera', last: c };
@@ -504,6 +515,10 @@ export default {
     S = d && Array.isArray(d.cards) ? d : blank();
     if (!hooked) {
       hooked = true;
+      document.addEventListener('error', e => {
+        const t = e.target;
+        if (t.tagName === 'IMG' && t.classList.contains('pd-cimg')) t.outerHTML = noPic(t.dataset.name || '', +t.dataset.dex || 0);
+      }, true);
       addEventListener('hashchange', () => { if (!location.hash.startsWith('#/pokedex/scan')) { scan.stopCamera(); sc.camOn = false; } });
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') { scan.stopCamera(); sc.camOn = false; }
