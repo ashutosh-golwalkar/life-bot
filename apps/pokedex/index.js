@@ -146,6 +146,7 @@ function vMon() {
     <div class="sec"><h2>Your cards</h2><p class="sub">${n ? `${n} card${n > 1 ? 's' : ''}${cards.length !== n ? ` · ${cards.length} different` : ''}` : `You don’t have a ${esc(p.n)} card yet.`}</p></div>
     ${cards.length ? `<div class="pd-cards">${cards.map(c => cardTile(c)).join('')}</div>` : ''}
     <div class="acts pad"><a class="btn" href="#/pokedex/scan" data-scanfor="${id}">Scan a card</a><button class="btn ghost" data-findfor="${id}">Find by name</button></div>
+    <div class="acts pad" style="margin-top:2px"><button class="lnk" data-manualfor="${id}">Card not in the database? Add it manually</button></div>
     <div class="sec"><h2>Base stats</h2><p class="sub">Total ${p.s.reduce((a, b) => a + b, 0)}</p></div>
     <div class="pd-stats">${bars}</div>
     <div class="sec"><h2>Evolution</h2></div>
@@ -227,6 +228,12 @@ function vScan() {
       <p class="pd-stepmsg" id="pdStep">${esc(sc.msg || 'Reading the card…')}</p>
       <div class="acts pad"><button class="btn ghost" id="pdCancel">Cancel</button></div></div>`;
   if (sc.step === 'pick') return pickHTML();
+  if (sc.step === 'nf') return `<div class="pd-nocam">
+      ${sc.shot ? `<div class="pd-shot wide"><img src="${sc.shot}" alt=""></div>` : `<span class="pd-big">${I.scan}</span>`}
+      <h3>${esc(sc.nfTitle)}</h3><p class="sub">${esc(sc.nfMsg)}</p>
+      <button class="btn wide" id="pdManual">Add it manually</button>
+      <button class="btn ghost wide" id="pdNumMode">Try again</button>
+      <button class="lnk" id="pdAgain">${sc.back ? 'Cancel' : 'Scan a whole card instead'}</button></div>`;
   const last = sc.last;
   if (sc.camErr) return `<div class="pd-nocam">
       <span class="pd-big">${I.scan}</span>
@@ -258,14 +265,14 @@ const CAM_NONE = 'This phone or browser can’t use the camera here';
 
 function pickHTML() {
   const p = sc.dex ? mon(sc.dex) : null;
-  const head = `<div class="pd-found">${sc.shot && !sc.strip ? `<img class="pd-mini" src="${sc.shot}" alt="">` : ''}
+  const head = sc.manual && !p ? `<div class="pd-found"><div><b>Which Pokémon is on the card?</b><small>Type its name or Pokédex number.</small></div></div>` : `<div class="pd-found">${sc.shot && !sc.strip ? `<img class="pd-mini" src="${sc.shot}" alt="">` : ''}
       ${p ? `<img class="pd-spr" src="${sprite(sc.dex)}" alt="" crossorigin="anonymous"><div><small>${sc.shot ? 'Looks like' : 'Cards of'}</small><b>${esc(p.n)}</b><span class="num">${no4(sc.dex)}</span></div>` : `<div><b>${sc.shot ? (sc.cands?.length ? 'Not sure which Pokémon' : 'Couldn’t read the name') : 'Which Pokémon?'}</b><small>${sc.shot ? (sc.cands?.length ? 'Pick it below or type its name.' : 'Type the Pokémon on the card.') : 'Type its name or number.'}</small></div>`}
       ${p ? '<button class="lnk" id="pdChange">Change</button>' : ''}</div>`;
   const cands = (sc.cands || []).filter(c => c.dex !== sc.dex).slice(0, 6);
   const guess = !p && cands.length ? `<p class="note">Is it one of these?</p><div class="pd-guess">${cands.map(c => `<button class="pd-evo" data-pick="${c.dex}"><img src="${sprite(c.dex)}" alt="" width="96" height="96" crossorigin="anonymous"><b>${esc(mon(c.dex).n)}</b></button>`).join('')}</div><p class="note">Or type its name:</p>` : '';
   if (!p && sc.hits?.length) return head + `<p class="note">Cards numbered ${esc(sc.num)}/${sc.total}. Which one is yours?</p><div class="pd-cgrid">${sc.hits.map(c => `<button class="pd-ct" data-tcg="${esc(c.id)}">${pic(c.image && scan.img(c.image), c.name, c.dex)}<b>${esc(c.name)}</b><small>${esc(c.setName)} · ${esc(c.localId)}/${c.official}</small></button>`).join('')}</div>
     <div class="acts pad"><button class="lnk" id="pdAgain">${sc.back ? 'Cancel' : 'Scan another card'}</button></div>`;
-  const tip = !p && sc.shot && !sc.strip ? `<div class="banner pd-tip"><span><b>Shiny or full-art card?</b><br><small>Scan just the number at the bottom instead. It finds the exact card.</small></span><button class="btn" id="pdNumMode">Scan number</button></div>` : '';
+  const tip = !p && sc.shot && !sc.strip && !sc.manual ? `<div class="banner pd-tip"><span><b>Shiny or full-art card?</b><br><small>Scan just the number at the bottom instead. It finds the exact card.</small></span><button class="btn" id="pdNumMode">Scan number</button></div>` : '';
   if (!p || sc.changing) return head + tip + guess + `<div class="pad"><input class="fld" id="pdName" placeholder="Pokémon name or number" autocomplete="off" value="${esc(sc.nameQ || '')}"><div id="pdSugg" class="pd-sugg">${suggHTML(sc.nameQ || '')}</div></div>
     <div class="acts pad"><button class="btn ghost" id="pdAgain">${sc.back ? 'Cancel' : 'Scan again'}</button></div>`;
   let body;
@@ -280,7 +287,7 @@ function pickHTML() {
   return head + `<div class="pd-numrow pad"><label for="pdNum">Card number</label><input class="fld" id="pdNum" value="${esc(sc.num || '')}" placeholder="e.g. 223" autocomplete="off" inputmode="text">${sc.total ? `<span>/ ${sc.total}</span>` : ''}</div>
     <p class="note" id="pdNumNote"></p>
     ${body}
-    <div class="acts pad"><button class="btn ghost" id="pdOwn">Not listed? Add it anyway</button></div>
+    <div class="acts pad"><button class="btn ghost" id="pdOwn">Not listed? Add it manually</button></div>
     <div class="acts pad" style="margin-top:4px"><button class="lnk" id="pdAgain">${sc.back ? 'Cancel' : 'Scan another card'}</button></div>`;
 }
 function suggHTML(q) {
@@ -359,17 +366,17 @@ async function readNum(canvas) {
   let r = null;
   try { r = await scan.readNumber(canvas, say); } catch (e) { r = null; }
   if (sc.tok !== tok || !scanView()) return;
-  const back = (msg) => { sc = { step: 'camera', mode: 'num', back: sc.back }; ctx.refresh(); ctx.toast(msg); };
-  if (!r) return back('Couldn’t read the number. Hold it a little closer and steady, then try again.');
-  if (!r.total) return back(`Read “${r.num}” but not the set size after the slash. Try again with the whole number in the box.`);
+  const back = (msg, title) => { sc = { ...sc, step: 'nf', nfTitle: title, nfMsg: msg, num: r?.num || '', total: r?.total || null }; ctx.refresh(); };
+  if (!r) return back('Hold it a little closer and steady, then try again.', 'Couldn’t read the number');
+  if (!r.total) return back(`Read “${r.num}” but not the set size after the slash. Try again with the whole number in the box.`, 'Only part of the number was read');
   say(`Looking up card ${r.num}/${r.total}…`);
   let hits;
   try { hits = (await scan.tcgByNumber(ctx.store, r.num, r.total)).map(h => ({ ...h, dex: dexOfName(h.name) })); }
-  catch (e) { if (sc.tok === tok) back('Couldn’t reach the card database. Check your internet and try again.'); return; }
+  catch (e) { if (sc.tok === tok) back('Check your internet and try again.', 'Couldn’t reach the card database'); return; }
   if (sc.tok !== tok || !scanView()) return;
   const mons = hits.filter(h => h.dex);
-  if (!hits.length) return back(`No card numbered ${r.num}/${r.total} found. Check the number and try again, or use Find by name.`);
-  if (!mons.length) return back(`${r.num}/${r.total} is ${hits[0].name}, which isn’t a Pokémon card.`);
+  if (!hits.length) return back('Japanese and other Asian-language cards use their own numbers, so they aren’t in the card database. You can add it yourself.', `No card numbered ${r.num}/${r.total}`);
+  if (!mons.length) return back(`The database says ${r.num}/${r.total} is ${hits[0].name}, which isn’t a Pokémon card. If that’s wrong, add it yourself.`, 'Not a Pokémon card');
   if (mons.length === 1 || new Set(mons.map(h => h.dex)).size === 1) return openPick(mons[0].dex, { num: r.num, total: r.total, cands: [] });
   openPick(null, { num: r.num, total: r.total, cands: [], hits: mons });
 }
@@ -437,15 +444,24 @@ async function addTcg(brief) {
 function addOwn() {
   const p = mon(sc.dex);
   ctx.sheet.open(`<h3>Add ${esc(p.n)} card</h3>
-    ${sc.shot ? `<div class="pd-sheetcard small"><img src="${sc.shot}" alt=""></div>` : ''}
+    ${sc.canvas ? `<div class="pd-sheetcard small"><img src="${sc.shot}" alt=""></div>` : `<div class="pd-sheetcard small" id="oPicWrap" hidden><img id="oPic" alt=""></div>
+    <label class="btn ghost wide" style="margin-bottom:6px">Add a photo of the card (optional)<input type="file" accept="image/*" id="oPhoto" hidden></label>`}
     <label class="lbl" for="oN">Card name</label><input class="fld" id="oN" maxlength="60" value="${esc(p.n)}">
-    <label class="lbl" for="oS">Set (optional)</label><input class="fld" id="oS" maxlength="60" placeholder="e.g. Surging Sparks">
+    <label class="lbl" for="oS">Set (optional)</label><input class="fld" id="oS" maxlength="60" placeholder="e.g. Surging Sparks, or a Japanese set like sv3">
     <label class="lbl" for="oNum">Number (optional)</label><input class="fld" id="oNum" maxlength="20" placeholder="e.g. 025/191" value="${esc(sc.num ? sc.num + (sc.total ? '/' + sc.total : '') : '')}">
     ${finishChips(null, 'normal')}${stepper}
-    <div class="acts"><button class="btn ghost" data-close>Back</button><button class="btn" id="aOk">Add to Pokédex</button></div>`, el => bindAdd(el, o => {
-    const [num, total] = el.querySelector('#oNum').value.trim().split('/').map(s => s.trim());
-    addCard({ tcg: null, name: el.querySelector('#oN').value.trim() || p.n, set: el.querySelector('#oS').value.trim(), num: num || '', total: +total || null, img: null, photo: sc.canvas ? scan.thumb(sc.canvas) : null, rarity: '', dex: [sc.dex], ...o });
-  }));
+    <div class="acts"><button class="btn ghost" data-close>Back</button><button class="btn" id="aOk">Add to Pokédex</button></div>`, el => {
+    let photo = sc.canvas ? scan.thumb(sc.canvas) : null;
+    el.onchange = async e => {
+      if (e.target.id !== 'oPhoto' || !e.target.files[0]) return;
+      try { photo = scan.thumb(await scan.fileToCanvas(e.target.files[0])); el.querySelector('#oPic').src = photo; el.querySelector('#oPicWrap').hidden = false; }
+      catch (err) { ctx.toast('Couldn’t open that photo'); }
+    };
+    bindAdd(el, o => {
+      const [num, total] = el.querySelector('#oNum').value.trim().split('/').map(s => s.trim());
+      addCard({ tcg: null, name: el.querySelector('#oN').value.trim() || p.n, set: el.querySelector('#oS').value.trim(), num: num || '', total: +total || null, img: null, photo, rarity: '', dex: [sc.dex], ...o });
+    });
+  });
 }
 function addCard(info) {
   ctx.sheet.close();
@@ -477,7 +493,8 @@ function bindScan(el) {
     if (t.closest('#pdType')) openPick(null, { shot: null, canvas: null, num: '', total: null });
     if (t.closest('#pdRetry')) { sc.camErr = ''; ctx.refresh(); }
     if (t.closest('#pdChange')) { sc.changing = true; ctx.refresh(); setTimeout(() => document.getElementById('pdName')?.focus(), 50); }
-    const pk = t.closest('[data-pick]'); if (pk) openPick(+pk.dataset.pick);
+    const pk = t.closest('[data-pick]'); if (pk) { if (sc.manual) { sc.dex = +pk.dataset.pick; addOwn(); } else openPick(+pk.dataset.pick); }
+    if (t.closest('#pdManual')) { sc.manual = true; openPick(null, { cands: sc.cands || [], hits: null }); }
     if (t.closest('#pdRetryNet')) { loadCards(); ctx.refresh(); }
     const ct = t.closest('[data-tcg]'); if (ct) addTcg((sc.results || []).find(r => r.id === ct.dataset.tcg) || (sc.hits || []).find(r => r.id === ct.dataset.tcg));
     if (t.closest('#pdOwn')) addOwn();
@@ -547,6 +564,7 @@ export default {
       const so = t.closest('[data-sort]'); if (so) { ui.sort = so.dataset.sort; ctx.refresh(); }
       const cd = t.closest('[data-card]'); if (cd) cardSheet(cd.dataset.card);
       const sf = t.closest('[data-scanfor]'); if (sf) { sc = { step: 'camera', back: '#/pokedex/mon/' + sf.dataset.scanfor }; }
+      const mf = t.closest('[data-manualfor]'); if (mf) { sc = { step: 'camera', dex: +mf.dataset.manualfor, back: '#/pokedex/mon/' + mf.dataset.manualfor }; addOwn(); }
       const ff = t.closest('[data-findfor]'); if (ff) { sc = { step: 'camera', back: '#/pokedex/mon/' + ff.dataset.findfor }; openPick(+ff.dataset.findfor, { num: '', total: null }, true); ctx.go('#/pokedex/scan'); }
     };
     el.oninput = e => {
