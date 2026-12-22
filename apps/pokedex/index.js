@@ -33,7 +33,7 @@ const pctText = (a, b) => { const p = a / b * 100; return (p && p < 1 ? p.toFixe
 let TOK = 0; // bumped whenever a scan step starts, so late results from an old step are ignored
 
 let S, ctx, DEX = null, IDX = null, dexP = null, hooked = false;
-const ui = { f: 'all', gen: 0, q: '', sort: 'recent', cq: '' };
+const ui = { f: 'all', gen: 0, q: '', sort: 'recent', cq: '', set: '' };
 let sc = { step: 'camera' }; // scanner state
 const blank = () => ({ v: 1, cards: [], gone: {} });
 
@@ -159,31 +159,72 @@ function cardTile(c, showMon) {
 }
 
 // ---------- Pokédex grid ----------
+// ---------- card set filter ----------
+// Picking a set shows only the Pokémon printed in it; "caught" then means you own a card of it from that set.
+let SETS = null, setsP = null;
+const setInfo = new Map(); // set id → { name, count: Map(dex → cards of it in the set) } | 'loading' | 'error'
+function loadSets() {
+  if (SETS || setsP) return;
+  setsP = scan.tcgSets(ctx.store).then(list => {
+    SETS = list.filter(x => !scan.isPocket(x.id)).reverse(); // newest first
+    const el = document.getElementById('pdSet'); if (el) el.outerHTML = setSelect();
+  }).catch(() => { setsP = null; });
+}
+function loadSet(sid) {
+  if (setInfo.has(sid) && setInfo.get(sid) !== 'error') return;
+  setInfo.set(sid, 'loading');
+  scan.tcgSet(sid).then(full => {
+    const count = new Map();
+    for (const c of full.cards || []) { const d = dexOfName(c.name); if (d) count.set(d, (count.get(d) || 0) + 1); }
+    setInfo.set(sid, { name: full.name || sid, count });
+  }).catch(() => setInfo.set(sid, 'error'))
+    .finally(() => { if (onApp() && ctx.route.view === 'dex' && ui.set === sid) ctx.refresh(); });
+}
+const ownedSets = () => { const m = new Map(); for (const c of S.cards) if (c.setId) m.set(c.setId, c.set || c.setId); return m; };
+const setName = sid => setInfo.get(sid)?.name || ownedSets().get(sid) || SETS?.find(x => x.id === sid)?.name || sid;
+function setSelect() {
+  const own = ownedSets(), opt = (id, n) => `<option value="${esc(id)}" ${ui.set === id ? 'selected' : ''}>${esc(n)}</option>`;
+  const rest = (SETS || []).filter(x => !own.has(x.id));
+  if (ui.set && !own.has(ui.set) && !rest.some(x => x.id === ui.set)) rest.unshift({ id: ui.set, name: setName(ui.set) });
+  return `<select class="fld pd-setsel" id="pdSet" aria-label="Card set"><option value="">All card sets</option>
+    ${own.size ? `<optgroup label="Sets you have cards from">${[...own].sort((a, b) => a[1].localeCompare(b[1])).map(([id, n]) => opt(id, n)).join('')}</optgroup>` : ''}
+    ${rest.length ? `<optgroup label="All sets, newest first">${rest.map(x => opt(x.id, x.name)).join('')}</optgroup>` : `<option disabled>${SETS ? '' : 'Loading sets…'}</option>`}</select>`;
+}
+
 function vDex() {
-  const cnt = counts(), caught = cnt.size, pct = caught / DEX.length * 100;
+  loadSets();
+  const info = ui.set ? setInfo.get(ui.set) : null;
+  if (ui.set && !info?.count) loadSet(ui.set);
+  const inSet = info?.count ? id => info.count.has(id) : () => !ui.set;
+  const cnt = ui.set ? (() => { const m = new Map(); for (const c of S.cards) if (c.setId === ui.set) for (const d of c.dex) m.set(d, (m.get(d) || 0) + c.qty); return m; })() : counts();
+  const pool = ui.set ? (info?.count ? [...info.count.keys()] : []) : DEX.map((p, i) => i + 1);
+  const caught = pool.filter(id => cnt.has(id)).length, total = pool.length || (ui.set ? 0 : DEX.length), pct = total ? caught / total * 100 : 0;
   const chip = (k, v, label) => `<button class="chip" data-${k}="${v}" aria-pressed="${ui[k] === v}">${label}</button>`;
   let grid = '';
-  for (let g = 1; g <= 9; g++) {
+  if (ui.set && !info?.count) grid = info === 'error' ? `<div class="empty">Couldn’t load ${esc(setName(ui.set))}. Check your internet and try again.<br><br><button class="btn ghost" data-setretry="1">Try again</button></div>` : `<div class="empty pd-loading">Loading ${esc(setName(ui.set))}…</div>`;
+  else for (let g = 1; g <= 9; g++) {
     if (ui.gen && ui.gen !== g) continue;
-    const ids = DEX.map((p, i) => i + 1).filter(id => mon(id).gen === g && (ui.f === 'all' || (ui.f === 'have') === cnt.has(id)));
+    const ids = DEX.map((p, i) => i + 1).filter(id => mon(id).gen === g && inSet(id) && (ui.f === 'all' || (ui.f === 'have') === cnt.has(id)));
     if (!ids.length) continue;
-    const all = DEX.filter(p => p.gen === g).length;
-    grid += `<section class="pd-gen" data-g="${g}"><h3>${esc(GENS[g])} <small>Gen ${ROMAN[g]} · ${DEX.filter((p, i) => p.gen === g && cnt.has(i + 1)).length}/${all}</small></h3><div class="pd-grid">` +
+    const inGen = pool.filter(id => mon(id).gen === g);
+    grid += `<section class="pd-gen" data-g="${g}"><h3>${esc(GENS[g])} <small>Gen ${ROMAN[g]} · ${inGen.filter(id => cnt.has(id)).length}/${inGen.length}</small></h3><div class="pd-grid">` +
       ids.map(id => { const p = mon(id), q = cnt.get(id);
         return `<a class="pd-tile${q ? '' : ' miss'}" href="#/pokedex/mon/${id}" data-k="${esc(scan.nkey(p.n))} ${id}"><img src="${sprite(id)}" alt="" loading="lazy" crossorigin="anonymous" width="96" height="96"><small>${no4(id)}</small><b>${esc(p.n)}</b>${q ? `<i class="pd-q">${q}</i>` : ''}</a>`;
       }).join('') + `</div></section>`;
   }
+  const setCards = ui.set ? S.cards.filter(c => c.setId === ui.set).reduce((a, c) => a + c.qty, 0) : totalCards();
   return `<section class="pd-hero">
-      <p>Caught</p><div class="big num">${fmt(caught)}<span> / ${fmt(DEX.length)}</span></div>
+      <p>${ui.set ? 'Caught in ' + esc(setName(ui.set)) : 'Caught'}</p><div class="big num">${fmt(caught)}<span> / ${ui.set && !info?.count ? '…' : fmt(total)}</span></div>
       <div class="pd-bar"><i style="width:${pct}%"></i></div>
-      <div class="meta"><span>${pctText(caught, DEX.length)} of the Pokédex</span><span>${fmt(totalCards())} card${totalCards() === 1 ? '' : 's'}</span></div>
+      <div class="meta"><span>${ui.set ? (info?.count ? `${pctText(caught, total)} of the Pokémon in this set` : 'Loading the set…') : `${pctText(caught, DEX.length)} of the Pokédex`}</span><span>${fmt(setCards)} card${setCards === 1 ? '' : 's'}${ui.set ? ' from this set' : ''}</span></div>
     </section>${syncRow()}
     <div class="pd-tools">
       <input class="fld" type="search" id="pdQ" placeholder="Search by name or number" value="${esc(ui.q)}" autocomplete="off">
       <div class="chips">${chip('f', 'all', 'All')}${chip('f', 'have', 'Caught')}${chip('f', 'need', 'Missing')}</div>
       <div class="pd-gens">${chip('gen', 0, 'All regions')}${GENS.slice(1).map((n, i) => chip('gen', i + 1, n)).join('')}</div>
+      ${setSelect()}
     </div>
-    <div id="pdGrid">${grid || `<div class="empty">${ui.f === 'have' ? 'Nothing caught here yet. Scan a card to catch your first Pokémon.' : 'You’ve caught every Pokémon here!'}</div>`}</div>
+    <div id="pdGrid">${grid || `<div class="empty">${ui.f === 'have' ? (ui.set ? 'No cards from this set yet.' : 'Nothing caught here yet. Scan a card to catch your first Pokémon.') : ui.set && !pool.length ? 'The card database doesn’t list any Pokémon cards for this set yet.' : ui.set && !pool.some(id => !ui.gen || mon(id).gen === ui.gen) ? 'No Pokémon from this region in this set.' : 'You’ve caught every Pokémon here!'}</div>`}</div>
     <div class="empty" id="pdNone" hidden>No Pokémon match that search.</div>`;
 }
 function filterDex(el) {
@@ -668,6 +709,7 @@ export default {
     el.onclick = e => {
       const t = e.target;
       const f = t.closest('[data-f]'); if (f) { ui.f = f.dataset.f; ctx.refresh(); }
+      if (t.closest('[data-setretry]')) { setInfo.delete(ui.set); ctx.refresh(); }
       const g = t.closest('[data-gen]'); if (g) { ui.gen = +g.dataset.gen; ctx.refresh(); }
       const so = t.closest('[data-sort]'); if (so) { ui.sort = so.dataset.sort; ctx.refresh(); }
       const cd = t.closest('[data-card]'); if (cd) cardSheet(cd.dataset.card);
@@ -675,6 +717,7 @@ export default {
       const mf = t.closest('[data-manualfor]'); if (mf) { sc = { step: 'camera', dex: +mf.dataset.manualfor, back: '#/pokedex/mon/' + mf.dataset.manualfor }; addOwn(); }
       const ff = t.closest('[data-findfor]'); if (ff) { sc = { step: 'camera', back: '#/pokedex/mon/' + ff.dataset.findfor }; openPick(+ff.dataset.findfor, { num: '', total: null }, true); ctx.go('#/pokedex/scan'); }
     };
+    el.onchange = e => { if (e.target.id === 'pdSet') { ui.set = e.target.value; ctx.refresh(); } };
     el.oninput = e => {
       if (e.target.id === 'pdQ') { ui.q = e.target.value; filterDex(el); }
       if (e.target.id === 'pdCQ') { ui.cq = e.target.value; filterCards(el); }

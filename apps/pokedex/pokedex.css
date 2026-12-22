@@ -154,3 +154,4 @@
 .pd-sync{margin:0;padding:8px 16px;font-size:13px;color:var(--mute);background:var(--card);border-bottom:1px solid var(--rule)}
 .pd-sync a{color:var(--teal);font-weight:600}
 .pd-sync b{color:var(--teal)}
+.pd-setsel{appearance:auto;font-weight:500}

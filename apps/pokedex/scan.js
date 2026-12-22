@@ -302,14 +302,18 @@ export async function tcgSearch(pokemonName) {
 }
 // Cards printed with this number in sets of this size, e.g. 223/197 → Obsidian Flames 223.
 const setCache = new Map();
+// One set with its card list: { id, name, cards: [{ id, localId, name, image }] }. Kept for this session.
+export function tcgSet(id) {
+  if (!setCache.has(id)) setCache.set(id, getJSON(TCG + '/sets/' + encodeURIComponent(id)).catch(e => { setCache.delete(id); throw e; }));
+  return setCache.get(id);
+}
 export const isPocket = sid => /^(?:[A-Z]\d|P-[A-Z])/.test(sid); // TCG Pocket (digital) sets
 export async function tcgByNumber(store, num, total) {
   const sets = (await tcgSets(store)).filter(s => s.official === total && !isPocket(s.id)).slice(-6);
   const n = normNum(num), out = [];
   await Promise.all(sets.map(async s => {
     try {
-      if (!setCache.has(s.id)) setCache.set(s.id, getJSON(TCG + '/sets/' + encodeURIComponent(s.id)).catch(e => { setCache.delete(s.id); throw e; }));
-      const full = await setCache.get(s.id);
+      const full = await tcgSet(s.id);
       for (const c of full.cards || []) if (normNum(c.localId) === n) out.push({ ...c, sid: s.id, setName: s.name, official: s.official });
     } catch (e) {}
   }));
