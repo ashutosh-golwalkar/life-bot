@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // Life Bot sharing rules. Paste into Firebase console → Firestore Database → Rules → Publish.
-// - You can only see your own user record.
+// - You can only see your own user record and your own saved app data.
 // - Only members of a team can see the team and its shared items.
 // - Joining needs the current invite code, and only adds yourself.
 // - Shared items can be changed only by whoever added them (or the team owner, for clean-up).
@@ -19,6 +19,11 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
+      allow read, write: if signedIn() && me() == userId;
+    }
+
+    // Each person's own saved app data (e.g. Pokédex cards): only they can read or change it.
+    match /users/{userId}/{appId}/{itemId} {
       allow read, write: if signedIn() && me() == userId;
     }
 

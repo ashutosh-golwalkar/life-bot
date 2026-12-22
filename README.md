@@ -60,6 +60,12 @@ Firebase loads only for people who sign in (`vendor/firebase-13.3.0.js`, bundled
 ## Releasing an update
 Commit to `main` (the deploy workflow publishes it) and bump `VERSION` in `sw.js`. The installed app picks up the update the next time it opens online.
 
+## Pokédex: saved online
+When you're signed in with Google (Settings → Sharing), your Pokédex cards are saved to your account in Firestore
+at `users/{you}/pokedex/{card}`, private to you, and kept in sync on every phone you sign in on. Signed out, they stay on the phone only.
+This needs the rule `match /users/{userId}/{appId}/{itemId}` from `firestore.rules`, so after updating, paste the file into
+Firebase console → Firestore Database → Rules → Publish. Deleting Pokédex data in Settings also deletes the online copy.
+
 ## Pokédex: how scanning works
 - **Scan** opens the back camera. Line the card up in the frame and tap the button (or upload a photo).
 - The card's name and number are read on the phone with [Tesseract.js](https://tesseract.projectnaptha.com/) (about 5 MB, downloaded the first time and then kept for offline use). The name is matched to a Pokémon, ignoring the small "Evolves from …" text.

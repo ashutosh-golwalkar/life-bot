@@ -2,6 +2,7 @@
 //
 // Firestore layout
 //   users/{uid}                         { teamId }
+//   users/{uid}/{appId}/{id}            your own saved data for an app (e.g. Pokédex cards), private to you
 //   invites/{code}                      { teamId, name }
 //   teams/{teamId}                      { name, owner, members:[uid], memberInfo:{uid:{name,email}}, scope:[appId], inviteCode, joinCode? }
 //   teams/{teamId}/items/{app_kind_id}  { app, kind, id, data, by, byName, updated }
@@ -66,6 +67,8 @@ async function firebaseBackend() {
     findTeams: async uid => (await fb.getDocs(fb.query(fb.collection(db, 'teams'), fb.where('members', 'array-contains', uid)))).docs.map(d => ({ id: d.id, ...d.data() })),
     listCol: async p => (await fb.getDocs(fb.collection(db, p))).docs.map(d => ({ _id: d.id, ...d.data() })),
     watchCol: (p, cb, err) => fb.onSnapshot(fb.collection(db, p), s => cb(s.docs.map(d => ({ _id: d.id, ...d.data() }))), err),
+    // Same, but says whether the list came from the server or only from the phone's cache.
+    watchColMeta: (p, cb, err) => fb.onSnapshot(fb.collection(db, p), { includeMetadataChanges: true }, s => cb(s.docs.map(d => ({ _id: d.id, ...d.data() })), { fromCache: s.metadata.fromCache }), err),
   };
 }
 const op = { union: (...v) => ({ __op: 'union', v }), remove: (...v) => ({ __op: 'remove', v }), del: () => ({ __op: 'del' }), now: () => ({ __op: 'now' }) };
@@ -128,6 +131,24 @@ export async function switchTeam(id) {
   if (!state.myTeams.some(t => t.id === id)) return;
   state.error = '';
   try { await B.set('users/' + state.user.uid, { teamId: id }, true); } catch (e) { fail(e); }
+}
+
+// ---------- your own data ----------
+// Private to the signed-in person, saved under their account: users/{uid}/{app}/{id}. Any app can use it.
+export function mine(app) {
+  const col = () => 'users/' + state.user.uid + '/' + app;
+  return {
+    ready: () => !!(state.user && B),
+    uid: () => state.user?.uid || null,
+    watch: (cb, err) => (state.user && B ? B.watchColMeta(col(), cb, err) : () => {}),
+    put: (id, data) => B.set(col() + '/' + id, data),
+    del: id => B.del(col() + '/' + id),
+    async delAll() {
+      const list = await B.listCol(col());
+      for (let i = 0; i < list.length; i += 400) await B.batch(list.slice(i, i + 400).map(d => ['del', col() + '/' + d._id]));
+      return list.length;
+    },
+  };
 }
 
 // ---------- account ----------

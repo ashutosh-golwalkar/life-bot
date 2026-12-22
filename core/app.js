@@ -4,7 +4,7 @@ import { openStore, scoped, dumpAll, replaceAll, removeApp, storeMode, isPersist
 import { $, esc, toast, sheet, today, initials } from './ui.js';
 import * as cloud from './cloud.js';
 
-const VERSION = '2.7.0';
+const VERSION = '2.8.0';
 const main = $('#main'), tabsEl = $('#tabs'), drawer = $('#drawer');
 const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -186,8 +186,11 @@ async function renderSettings() {
     if (id === 'bDown') download();
     if (id === 'bCopy') { try { await navigator.clipboard.writeText(backupText()); toast('Backup copied'); } catch (err) { const t = $('#rPaste'); t.value = backupText(); t.select(); toast('Select all and copy the text'); } }
     if (id === 'rPasteBtn') restoreText($('#rPaste').value);
-    if (id === 'eraseBtn') guardedDelete('Erase all data?', 'Every app’s data will be deleted from this phone. Download a backup first if you might want it back. Shared items in your team aren’t affected.', 'Erase everything', async () => { await replaceAll({}); await initApps(); toast('All data erased'); go('#/'); });
-    if (b.dataset.delapp) { const a = apps.find(x => x.id === b.dataset.delapp); if (a) guardedDelete('Delete ' + a.name + ' data?', 'All of ' + a.name + '’s data on this phone will be deleted. Other apps aren’t touched. Download a backup first if you might want it back.', 'Delete ' + a.name + ' data', async () => { await removeApp(a.id); try { await a.init(ctxFor(a)); } catch (err) { console.error(a.id, err); } toast(a.name + ' data deleted'); renderSettings(); }); }
+    // Apps can also keep a copy in the signed-in account (onlineCopy/deleteOnline); deleting an app's data removes that too.
+    const online = apps.filter(a => a.onlineCopy?.());
+    const delOnline = async list => { for (const a of list) { try { await a.deleteOnline(); } catch (err) { console.error(a.id, err); toast('Couldn’t delete ' + a.name + '’s online copy. Try again when you’re online.'); return false; } } return true; };
+    if (id === 'eraseBtn') guardedDelete('Erase all data?', 'Every app’s data will be deleted from this phone' + (online.length ? ', along with ' + online.map(a => a.name).join(' and ') + ' saved to your Google account' : '') + '. Download a backup first if you might want it back. Shared items in your team aren’t affected.', 'Erase everything', async () => { if (!(await delOnline(online))) return; await replaceAll({}); await initApps(); toast('All data erased'); go('#/'); });
+    if (b.dataset.delapp) { const a = apps.find(x => x.id === b.dataset.delapp); if (a) guardedDelete('Delete ' + a.name + ' data?', 'All of ' + a.name + '’s data on this phone will be deleted' + (a.onlineCopy?.() ? ', including the copy saved to your Google account' : '') + '. Other apps aren’t touched. Download a backup first if you might want it back.', 'Delete ' + a.name + ' data', async () => { if (a.onlineCopy?.() && !(await delOnline([a]))) return; await removeApp(a.id); try { await a.init(ctxFor(a)); } catch (err) { console.error(a.id, err); } toast(a.name + ' data deleted'); renderSettings(); }); }
     if (id === 'pwSet') setPasswordSheet(pw.has());
     // sharing
     if (id === 'cSign') busy(b, () => cloud.signIn());

@@ -151,3 +151,6 @@
 .pd-tip span{flex:1}.pd-tip small{color:var(--mute)}
 .pd-tip .btn{flex:none;padding:0 14px;min-height:40px}
 .pd-shot.wide{width:min(92vw,520px)}
+.pd-sync{margin:0;padding:8px 16px;font-size:13px;color:var(--mute);background:var(--card);border-bottom:1px solid var(--rule)}
+.pd-sync a{color:var(--teal);font-weight:600}
+.pd-sync b{color:var(--teal)}

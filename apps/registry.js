@@ -4,6 +4,8 @@
 //   id, name, desc, icon (svg string)
 //   css?        path to its stylesheet, e.g. 'apps/spare/spare.css'
 //   tabs?       [{ id, label, icon, primary? }]  bottom tab bar inside the app; first tab is the default
+//   onlineCopy?()   true when the app keeps a copy of its data in the signed-in account
+//   deleteOnline?() deletes that copy (called by Settings before the app's data is deleted)
 //   views?      extra screens that aren't tabs: { viewId: tabIdToHighlight }. #/<app>/<view>/<arg> → ctx.route.arg
 //   init(ctx)   load data; ctx = { store, toast, sheet, go, refresh, route, cloud }
 //   render(view, el, ctx)   draw a view into el (event handlers go on el.onclick / el.onsubmit / el.onchange)

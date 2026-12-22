@@ -47,6 +47,7 @@ const B = {
     if (window.__mockFailTeam && /^teams\/[^/]+$/.test(p)) { window.__mockFailTeam = false; setTimeout(() => err?.(Object.assign(new Error('denied'), { code: 'permission-denied' })), 5); return () => {}; } if (!docSubs.has(p)) docSubs.set(p, new Set()); docSubs.get(p).add(cb); setTimeout(() => cb(clone(db[p])), 10); return () => docSubs.get(p).delete(cb); },
   async findTeams(uid) { await tick(); return Object.keys(db).filter(k => /^teams\/[^/]+$/.test(k) && (db[k].members || []).includes(uid)).map(k => ({ id: k.split('/')[1], ...clone(db[k]) })); },
   async listCol(p) { await tick(); return listCol(p); },
+  watchColMeta(p, cb) { return B.watchCol(p, list => cb(list, { fromCache: false })); },
   watchCol(p, cb) { if (!colSubs.has(p)) colSubs.set(p, new Set()); colSubs.get(p).add(cb); setTimeout(() => cb(listCol(p)), 10); return () => colSubs.get(p).delete(cb); },
 };
 
@@ -62,6 +63,7 @@ window.__mock = {
     const p = t + '/items/' + app + '_' + kind + '_' + id; db[p] = { app, kind, id, data, by: uid, byName: name, updated: Date.now() }; save(); notify(p);
   },
   set(p, d) { db[p] = d; save(); notify(p); },
+  del(p) { delete db[p]; save(); notify(p); },
   failNextTeamListen() { window.__mockFailTeam = true; },
   reset() { db = {}; save(); localStorage.removeItem(KEY + '.user'); },
 };

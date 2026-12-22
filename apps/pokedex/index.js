@@ -35,8 +35,101 @@ let TOK = 0; // bumped whenever a scan step starts, so late results from an old 
 let S, ctx, DEX = null, IDX = null, dexP = null, hooked = false;
 const ui = { f: 'all', gen: 0, q: '', sort: 'recent', cq: '' };
 let sc = { step: 'camera' }; // scanner state
-const save = () => ctx.store.set('data', S);
-const blank = () => ({ v: 1, cards: [] });
+const blank = () => ({ v: 1, cards: [], gone: {} });
+
+// ---------- saved online, in the signed-in Google account (users/{uid}/pokedex/{cardId}) ----------
+// Every change goes through save(): it stamps changed cards with `upd`, notes deleted ids in S.gone,
+// and sends the changes once the first online copy has been read. Newest `upd` wins when phones disagree.
+// Local-only bookkeeping on each card: cl (confirmed online), pushed (last upd sent), _s (signature).
+const LOCAL_ONLY = new Set(['cl', 'pushed', '_s']);
+const sig = c => JSON.stringify(c, (k, v) => (LOCAL_ONLY.has(k) || k === 'upd' ? undefined : v));
+const toDoc = c => JSON.parse(JSON.stringify(c, (k, v) => (LOCAL_ONLY.has(k) ? undefined : v)));
+const MARK = 'lifebot.pokedex.syncMark';
+const sync = { state: 'off', err: '' };
+let unsync = null, syncUid = null;
+const inflight = new Set(), delSent = new Set();
+const online = () => ctx.cloud.mine('pokedex');
+
+function save() {
+  const now = Date.now(), ids = new Set(), prev = new Set(S.ids || []);
+  S.gone ||= {};
+  for (const c of S.cards) {
+    ids.add(c.id);
+    const s = sig(c), back = !prev.has(c.id); // new, or brought back by an undo
+    if (c._s !== s || back || S.gone[c.id]) {
+      c._s = s; c.upd = now;
+      if (back) { delete c.cl; delete c.pushed; }
+      if (S.gone[c.id]) { delete S.gone[c.id]; delSent.delete(c.id); }
+    }
+  }
+  for (const id of S.ids || []) if (!ids.has(id)) S.gone[id] = now;
+  S.ids = [...ids];
+  ctx.store.set('data', S);
+  pushChanges();
+}
+const persist = () => { S.ids = S.cards.map(c => c.id); ctx.store.set('data', S); };
+
+function pushChanges() {
+  if (sync.state !== 'ok' || !online().ready() || online().uid() !== syncUid) return;
+  const m = online();
+  for (const c of S.cards) {
+    const key = c.id + '@' + c.upd;
+    if ((c.pushed || 0) >= c.upd || inflight.has(key)) continue;
+    inflight.add(key); const upd = c.upd;
+    m.put(c.id, toDoc(c)).then(() => { c.pushed = Math.max(c.pushed || 0, upd); c.cl = true; persist(); })
+      .catch(syncFail).finally(() => inflight.delete(key));
+  }
+  for (const id of Object.keys(S.gone)) if (!delSent.has(id)) { delSent.add(id); m.del(id).catch(e => { delSent.delete(id); syncFail(e); }); }
+}
+function syncFail(e) { console.warn('pokedex sync', e); sync.state = 'error'; sync.err = e?.code || ''; showSync(); }
+function stopSync() { unsync?.(); unsync = null; syncUid = null; sync.state = 'off'; inflight.clear(); delSent.clear(); }
+function checkCloud() {
+  if (!S || !ctx.cloud.state.configured) return;
+  const u = ctx.cloud.state.user?.uid || null;
+  if (u === syncUid && (unsync || !u)) return;
+  stopSync();
+  if (!u) return showSync();
+  syncUid = u;
+  if (S.cloudUid !== u) { for (const c of S.cards) { delete c.cl; delete c.pushed; } S.gone = {}; S.cloudUid = u; persist(); } // another account: upload everything
+  sync.state = 'syncing'; showSync();
+  unsync = online().watch(merge, syncFail);
+}
+// list: every saved card online; meta.fromCache: false once the server has answered.
+function merge(list, meta) {
+  if (!S) return;
+  const valid = d => d && Array.isArray(d.dex) && d.dex.length && typeof d.name === 'string' && d.qty > 0;
+  const remote = new Map(list.filter(valid).map(({ _id, ...d }) => [_id, d]));
+  let changed = false;
+  S.gone ||= {};
+  for (const [id, r] of remote) {
+    const rupd = r.upd || 0, l = S.cards.find(c => c.id === id);
+    if (S.gone[id]) { if (S.gone[id] >= rupd) continue; delete S.gone[id]; delSent.delete(id); } // deleted here, but changed later elsewhere: keep it
+    if (!l) { const c = { ...r, id, cl: true, pushed: rupd }; c._s = sig(c); S.cards.push(c); changed = true; }
+    else if (rupd > (l.upd || 0)) { for (const k of Object.keys(l)) delete l[k]; Object.assign(l, r, { id, cl: true, pushed: rupd }); l._s = sig(l); changed = true; }
+    else if (rupd === (l.upd || 0) && (!l.cl || (l.pushed || 0) < rupd)) { l.cl = true; l.pushed = rupd; changed = true; }
+  }
+  if (!meta?.fromCache) { // only trust what's missing once the server has answered
+    const n = S.cards.length;
+    S.cards = S.cards.filter(c => remote.has(c.id) || !(c.cl && (c.pushed || 0) >= (c.upd || 0))); // removed on another phone
+    if (S.cards.length !== n) changed = true;
+    for (const id of Object.keys(S.gone)) if (!remote.has(id)) { delete S.gone[id]; delSent.delete(id); changed = true; }
+    sync.state = 'ok'; sync.err = ''; sync.at = Date.now();
+  }
+  if (changed) { persist(); if (onApp() && !ctx.sheet.isOpen && ctx.route.view !== 'scan') ctx.refresh(); }
+  showSync(); pushChanges();
+}
+function syncHTML() {
+  if (!ctx.cloud.state.configured) return '';
+  const u = ctx.cloud.state.user;
+  if (!u) return `<span>Saved only on this phone.</span> <a href="#/settings">Sign in with Google</a> to save your collection online.`;
+  if (sync.state === 'error') return sync.err.includes('permission')
+    ? 'Couldn’t save online: the database isn’t set up for Pokédex yet. Your cards are safe on this phone.'
+    : 'Couldn’t save online right now. Your cards are safe on this phone and will be saved later.';
+  if (sync.state === 'ok') return `<b>✓</b> Saved to your Google account${u.email ? ` (${esc(u.email)})` : ''}`;
+  return ctx.cloud.state.online ? 'Saving your collection online…' : 'Offline. Changes will be saved online when you’re back.';
+}
+function showSync() { const el = document.getElementById('pdSync'); if (el) el.innerHTML = syncHTML(); }
+const syncRow = () => ctx.cloud.state.configured ? `<p class="pd-sync" id="pdSync">${syncHTML()}</p>` : '';
 
 function loadDex() {
   return dexP ||= fetch('apps/pokedex/dex.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
@@ -84,7 +177,7 @@ function vDex() {
       <p>Caught</p><div class="big num">${fmt(caught)}<span> / ${fmt(DEX.length)}</span></div>
       <div class="pd-bar"><i style="width:${pct}%"></i></div>
       <div class="meta"><span>${pctText(caught, DEX.length)} of the Pokédex</span><span>${fmt(totalCards())} card${totalCards() === 1 ? '' : 's'}</span></div>
-    </section>
+    </section>${syncRow()}
     <div class="pd-tools">
       <input class="fld" type="search" id="pdQ" placeholder="Search by name or number" value="${esc(ui.q)}" autocomplete="off">
       <div class="chips">${chip('f', 'all', 'All')}${chip('f', 'have', 'Caught')}${chip('f', 'need', 'Missing')}</div>
@@ -156,7 +249,7 @@ function vMon() {
 // ---------- all my cards ----------
 function vCards() {
   const total = totalCards(), mons = counts().size;
-  if (!S.cards.length) return `<section class="pd-hero"><p>Your cards</p><div class="big">0</div><div class="meta"><span>Scan a card to add it to your Pokédex</span></div></section>
+  if (!S.cards.length) return `<section class="pd-hero"><p>Your cards</p><div class="big">0</div><div class="meta"><span>Scan a card to add it to your Pokédex</span></div></section>${syncRow()}
     <div class="empty">No cards yet.<br><br><a class="btn" href="#/pokedex/scan">Scan your first card</a></div>`;
   const chip = (v, label) => `<button class="chip" data-sort="${v}" aria-pressed="${ui.sort === v}">${label}</button>`;
   let list = [...S.cards], body = '';
@@ -169,7 +262,7 @@ function vCards() {
     body = ks.map(k => `<section class="pd-grp"><h3>${ui.sort === 'dex' ? `<a href="#/pokedex/mon/${k}">${no4(k)} ${esc(mon(k)?.n || '')}</a>` : esc(k)}</h3><div class="pd-cards">${groups.get(k).sort((a, b) => String(a.num).localeCompare(String(b.num), undefined, { numeric: true })).map(c => cardTile(c, true)).join('')}</div></section>`).join('');
   }
   return `<section class="pd-hero"><p>Your cards</p><div class="big num">${fmt(total)}</div>
-      <div class="meta"><span>${fmt(S.cards.length)} different</span><span>${fmt(mons)} Pokémon caught</span></div></section>
+      <div class="meta"><span>${fmt(S.cards.length)} different</span><span>${fmt(mons)} Pokémon caught</span></div></section>${syncRow()}
     <div class="pd-tools"><input class="fld" type="search" id="pdCQ" placeholder="Search cards or sets" value="${esc(ui.cq)}" autocomplete="off">
       <div class="chips">${chip('recent', 'Recently added')}${chip('dex', 'Pokédex order')}${chip('set', 'By set')}</div></div>
     <div id="pdCList">${body}</div><div class="empty" id="pdNone" hidden>No cards match that search.</div>`;
@@ -530,8 +623,15 @@ export default {
     ctx = c;
     const d = ctx.store.get('data');
     S = d && Array.isArray(d.cards) ? d : blank();
+    S.gone ||= {};
+    // Data that didn't come from this phone's last run (a restored backup) can't be trusted as "confirmed online".
+    let mark = null; try { mark = localStorage.getItem(MARK); } catch (e) {}
+    if (!mark || S.syncMark !== mark) for (const c of S.cards) { delete c.cl; delete c.pushed; }
+    S.syncMark = uid(); try { localStorage.setItem(MARK, S.syncMark); } catch (e) {}
+    stopSync(); persist();
     if (!hooked) {
       hooked = true;
+      ctx.cloud.onChange(() => { if (S) { checkCloud(); showSync(); } });
       document.addEventListener('error', e => {
         const t = e.target;
         if (t.tagName === 'IMG' && t.classList.contains('pd-cimg')) t.outerHTML = noPic(t.dataset.name || '', +t.dataset.dex || 0);
@@ -542,7 +642,15 @@ export default {
         else if (scanView() && sc.step === 'camera' && !sc.camErr && !ctx.sheet.isOpen) ctx.refresh();
       });
     }
+    checkCloud();
     loadDex().catch(() => {});
+  },
+
+  onlineCopy: () => !!(ctx?.cloud.state.configured && ctx.cloud.state.user),
+  async deleteOnline() {
+    stopSync();
+    let t; const timeout = new Promise((_, rej) => { t = setTimeout(() => rej(new Error('offline')), 20000); });
+    try { await Promise.race([online().delAll(), timeout]); } finally { clearTimeout(t); }
   },
 
   render(view, el) {
