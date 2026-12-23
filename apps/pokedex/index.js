@@ -33,7 +33,9 @@ const pctText = (a, b) => { const p = a / b * 100; return (p && p < 1 ? p.toFixe
 let TOK = 0; // bumped whenever a scan step starts, so late results from an old step are ignored
 
 let S, ctx, DEX = null, IDX = null, dexP = null, hooked = false;
-const ui = { f: 'all', gen: 0, q: '', sort: 'recent', cq: '', set: '' };
+const ui = { f: 'all', gen: 0, type: '', set: '', dsort: 'num', fOpen: false, q: '', sort: 'recent', cq: '' };
+const DSORT = { num: 'Dex number', name: 'Name A–Z', cards: 'Most cards', recent: 'Newest' };
+const CSORT = { recent: 'Recently added', dex: 'Pokédex order', set: 'By set' };
 let sc = { step: 'camera' }; // scanner state
 const blank = () => ({ v: 1, cards: [], gone: {} });
 
@@ -159,6 +161,33 @@ function cardTile(c, showMon) {
 }
 
 // ---------- Pokédex grid ----------
+// ---------- Filter and Sort dropdowns ----------
+const IFILTER = svg('<path d="M4 6h16M7 12h10M10 18h4"/>'), ISORT = svg('<path d="M7 4v16M4 17l3 3 3-3M17 20V4M14 7l3-3 3 3"/>');
+function activeFilters() {
+  const a = [];
+  if (ui.f !== 'all') a.push(['f', ui.f === 'have' ? 'Caught' : 'Missing']);
+  if (ui.gen) a.push(['gen', GENS[ui.gen]]);
+  if (ui.type) a.push(['type', cap(ui.type) + ' type']);
+  if (ui.set) a.push(['set', setName(ui.set)]);
+  return a;
+}
+function filterBar(chip) {
+  const act = activeFilters();
+  const typeChip = t => `<button class="chip pd-tchip${LIGHT.has(t) ? ' lt' : ''}" style="--tc:${TYPES[t]}" data-type="${t}" aria-pressed="${ui.type === t}">${cap(t)}</button>`;
+  return `<div class="pd-ddrow">
+      <button class="pd-dd${ui.fOpen ? ' open' : ''}" id="pdFBtn" aria-expanded="${ui.fOpen}">${IFILTER}<span>Filter</span>${act.length ? `<i class="pd-badge">${act.length}</i>` : ''}<span class="pd-caret">▾</span></button>
+      <label class="pd-dd">${ISORT}<select id="pdSort" aria-label="Sort">${Object.entries(DSORT).map(([k, v]) => `<option value="${k}" ${ui.dsort === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    </div>
+    ${ui.fOpen ? `<div class="pd-fpanel">
+      <span class="lbl">Show</span><div class="chips">${chip('f', 'all', 'All')}${chip('f', 'have', 'Caught')}${chip('f', 'need', 'Missing')}</div>
+      <span class="lbl">Region</span><div class="chips">${chip('gen', 0, 'All regions')}${GENS.slice(1).map((n, i) => chip('gen', i + 1, n)).join('')}</div>
+      <span class="lbl">Type</span><div class="chips"><button class="chip" data-type="" aria-pressed="${!ui.type}">All types</button>${Object.keys(TYPES).map(typeChip).join('')}</div>
+      <span class="lbl">Card set</span>${setSelect()}
+      <div class="acts"><button class="btn ghost" data-fclear="1" ${act.length ? '' : 'disabled'}>Clear all</button><button class="btn" data-fdone="1">Done</button></div>
+    </div>` : ''}
+    ${act.length && !ui.fOpen ? `<div class="chips pd-active">${act.map(([k, l]) => `<button class="chip" data-unset="${k}" aria-label="Remove ${esc(l)} filter">${esc(l)} <span aria-hidden="true">✕</span></button>`).join('')}</div>` : ''}`;
+}
+
 // ---------- card set filter ----------
 // Picking a set shows only the Pokémon printed in it; "caught" then means you own a card of it from that set.
 let SETS = null, setsP = null;
@@ -202,15 +231,21 @@ function vDex() {
   const chip = (k, v, label) => `<button class="chip" data-${k}="${v}" aria-pressed="${ui[k] === v}">${label}</button>`;
   let grid = '';
   if (ui.set && !info?.count) grid = info === 'error' ? `<div class="empty">Couldn’t load ${esc(setName(ui.set))}. Check your internet and try again.<br><br><button class="btn ghost" data-setretry="1">Try again</button></div>` : `<div class="empty pd-loading">Loading ${esc(setName(ui.set))}…</div>`;
-  else for (let g = 1; g <= 9; g++) {
-    if (ui.gen && ui.gen !== g) continue;
-    const ids = DEX.map((p, i) => i + 1).filter(id => mon(id).gen === g && inSet(id) && (ui.f === 'all' || (ui.f === 'have') === cnt.has(id)));
-    if (!ids.length) continue;
-    const inGen = pool.filter(id => mon(id).gen === g);
-    grid += `<section class="pd-gen" data-g="${g}"><h3>${esc(GENS[g])} <small>Gen ${ROMAN[g]} · ${inGen.filter(id => cnt.has(id)).length}/${inGen.length}</small></h3><div class="pd-grid">` +
-      ids.map(id => { const p = mon(id), q = cnt.get(id);
-        return `<a class="pd-tile${q ? '' : ' miss'}" href="#/pokedex/mon/${id}" data-k="${esc(scan.nkey(p.n))} ${id}"><img src="${sprite(id)}" alt="" loading="lazy" crossorigin="anonymous" width="96" height="96"><small>${no4(id)}</small><b>${esc(p.n)}</b>${q ? `<i class="pd-q">${q}</i>` : ''}</a>`;
-      }).join('') + `</div></section>`;
+  else {
+    const ok = id => { const p = mon(id); return (!ui.gen || p.gen === ui.gen) && (!ui.type || p.t.includes(ui.type)) && inSet(id) && (ui.f === 'all' || (ui.f === 'have') === cnt.has(id)); };
+    const tile = id => { const p = mon(id), q = cnt.get(id);
+      return `<a class="pd-tile${q ? '' : ' miss'}" href="#/pokedex/mon/${id}" data-k="${esc(scan.nkey(p.n))} ${id}"><img src="${sprite(id)}" alt="" loading="lazy" crossorigin="anonymous" width="96" height="96"><small>${no4(id)}</small><b>${esc(p.n)}</b>${q ? `<i class="pd-q">${q}</i>` : ''}</a>`; };
+    if (ui.dsort === 'num') for (let g = 1; g <= 9; g++) { // grouped by region
+      const ids = DEX.map((p, i) => i + 1).filter(id => mon(id).gen === g && ok(id));
+      if (!ids.length) continue;
+      const inGen = pool.filter(id => mon(id).gen === g && (!ui.type || mon(id).t.includes(ui.type)));
+      grid += `<section class="pd-gen" data-g="${g}"><h3>${esc(GENS[g])} <small>Gen ${ROMAN[g]} · ${inGen.filter(id => cnt.has(id)).length}/${inGen.length}</small></h3><div class="pd-grid">${ids.map(tile).join('')}</div></section>`;
+    } else {
+      const last = new Map(); for (const c of S.cards) if (!ui.set || c.setId === ui.set) for (const d of c.dex) last.set(d, Math.max(last.get(d) || 0, c.added || 0));
+      const ids = DEX.map((p, i) => i + 1).filter(ok);
+      const by = { name: (a, b) => mon(a).n.localeCompare(mon(b).n), cards: (a, b) => (cnt.get(b) || 0) - (cnt.get(a) || 0) || a - b, recent: (a, b) => (last.get(b) || 0) - (last.get(a) || 0) || a - b }[ui.dsort];
+      if (ids.length) grid = `<section class="pd-gen" data-g="0"><div class="pd-grid" style="padding-top:14px">${ids.sort(by).map(tile).join('')}</div></section>`;
+    }
   }
   const setCards = ui.set ? S.cards.filter(c => c.setId === ui.set).reduce((a, c) => a + c.qty, 0) : totalCards();
   return `<section class="pd-hero">
@@ -220,9 +255,7 @@ function vDex() {
     </section>${syncRow()}
     <div class="pd-tools">
       <input class="fld" type="search" id="pdQ" placeholder="Search by name or number" value="${esc(ui.q)}" autocomplete="off">
-      <div class="chips">${chip('f', 'all', 'All')}${chip('f', 'have', 'Caught')}${chip('f', 'need', 'Missing')}</div>
-      <div class="pd-gens">${chip('gen', 0, 'All regions')}${GENS.slice(1).map((n, i) => chip('gen', i + 1, n)).join('')}</div>
-      ${setSelect()}
+      ${filterBar(chip)}
     </div>
     <div id="pdGrid">${grid || `<div class="empty">${ui.f === 'have' ? (ui.set ? 'No cards from this set yet.' : 'Nothing caught here yet. Scan a card to catch your first Pokémon.') : ui.set && !pool.length ? 'The card database doesn’t list any Pokémon cards for this set yet.' : ui.set && !pool.some(id => !ui.gen || mon(id).gen === ui.gen) ? 'No Pokémon from this region in this set.' : 'You’ve caught every Pokémon here!'}</div>`}</div>
     <div class="empty" id="pdNone" hidden>No Pokémon match that search.</div>`;
@@ -292,7 +325,6 @@ function vCards() {
   const total = totalCards(), mons = counts().size;
   if (!S.cards.length) return `<section class="pd-hero"><p>Your cards</p><div class="big">0</div><div class="meta"><span>Scan a card to add it to your Pokédex</span></div></section>${syncRow()}
     <div class="empty">No cards yet.<br><br><a class="btn" href="#/pokedex/scan">Scan your first card</a></div>`;
-  const chip = (v, label) => `<button class="chip" data-sort="${v}" aria-pressed="${ui.sort === v}">${label}</button>`;
   let list = [...S.cards], body = '';
   if (ui.sort === 'recent') { list.sort((a, b) => b.added - a.added); body = `<div class="pd-cards">${list.map(c => cardTile(c, true)).join('')}</div>`; }
   else {
@@ -305,7 +337,7 @@ function vCards() {
   return `<section class="pd-hero"><p>Your cards</p><div class="big num">${fmt(total)}</div>
       <div class="meta"><span>${fmt(S.cards.length)} different</span><span>${fmt(mons)} Pokémon caught</span></div></section>${syncRow()}
     <div class="pd-tools"><input class="fld" type="search" id="pdCQ" placeholder="Search cards or sets" value="${esc(ui.cq)}" autocomplete="off">
-      <div class="chips">${chip('recent', 'Recently added')}${chip('dex', 'Pokédex order')}${chip('set', 'By set')}</div></div>
+      <div class="pd-ddrow"><label class="pd-dd">${ISORT}<select id="pdCSort" aria-label="Sort">${Object.entries(CSORT).map(([k, v]) => `<option value="${k}" ${ui.sort === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div></div>
     <div id="pdCList">${body}</div><div class="empty" id="pdNone" hidden>No cards match that search.</div>`;
 }
 function filterCards(el) {
@@ -710,6 +742,11 @@ export default {
       const t = e.target;
       const f = t.closest('[data-f]'); if (f) { ui.f = f.dataset.f; ctx.refresh(); }
       if (t.closest('[data-setretry]')) { setInfo.delete(ui.set); ctx.refresh(); }
+      const ty = t.closest('[data-type]'); if (ty) { ui.type = ty.dataset.type; ctx.refresh(); }
+      if (t.closest('#pdFBtn')) { ui.fOpen = !ui.fOpen; ctx.refresh(); }
+      if (t.closest('[data-fdone]')) { ui.fOpen = false; ctx.refresh(); }
+      if (t.closest('[data-fclear]')) { Object.assign(ui, { f: 'all', gen: 0, type: '', set: '' }); ctx.refresh(); }
+      const un = t.closest('[data-unset]'); if (un) { ui[un.dataset.unset] = { f: 'all', gen: 0, type: '', set: '' }[un.dataset.unset]; ctx.refresh(); }
       const g = t.closest('[data-gen]'); if (g) { ui.gen = +g.dataset.gen; ctx.refresh(); }
       const so = t.closest('[data-sort]'); if (so) { ui.sort = so.dataset.sort; ctx.refresh(); }
       const cd = t.closest('[data-card]'); if (cd) cardSheet(cd.dataset.card);
@@ -717,7 +754,11 @@ export default {
       const mf = t.closest('[data-manualfor]'); if (mf) { sc = { step: 'camera', dex: +mf.dataset.manualfor, back: '#/pokedex/mon/' + mf.dataset.manualfor }; addOwn(); }
       const ff = t.closest('[data-findfor]'); if (ff) { sc = { step: 'camera', back: '#/pokedex/mon/' + ff.dataset.findfor }; openPick(+ff.dataset.findfor, { num: '', total: null }, true); ctx.go('#/pokedex/scan'); }
     };
-    el.onchange = e => { if (e.target.id === 'pdSet') { ui.set = e.target.value; ctx.refresh(); } };
+    el.onchange = e => {
+      if (e.target.id === 'pdSet') { ui.set = e.target.value; ctx.refresh(); }
+      if (e.target.id === 'pdSort') { ui.dsort = e.target.value; ctx.refresh(); }
+      if (e.target.id === 'pdCSort') { ui.sort = e.target.value; ctx.refresh(); }
+    };
     el.oninput = e => {
       if (e.target.id === 'pdQ') { ui.q = e.target.value; filterDex(el); }
       if (e.target.id === 'pdCQ') { ui.cq = e.target.value; filterCards(el); }
