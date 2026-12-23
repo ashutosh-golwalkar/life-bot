@@ -173,3 +173,11 @@
 .pd-tchip{border-left:4px solid var(--tc)}
 .pd-active{flex-wrap:wrap}
 .pd-active .chip span{margin-left:4px;opacity:.7}
+/* Misc: Trainer and Energy cards */
+.pd-misct .pd-mi{display:grid;place-items:center;width:84px;height:84px}
+.pd-misct .pd-mi svg{width:46px;height:46px;color:var(--teal)}
+.pd-misct.miss .pd-mi svg{color:var(--mute);opacity:.6}
+.pd-miscbg{--tc:#5b6b7c}
+.pd-mbig{display:grid;place-items:center;width:120px;height:120px;margin:4px auto 8px;border-radius:60px;background:rgb(255 255 255/.16)}
+.pd-mbig svg{width:64px;height:64px;color:#fff}
+.pd-missing img,.pd-missing .pd-noimg{filter:grayscale(1);opacity:.45}

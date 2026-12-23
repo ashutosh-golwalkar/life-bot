@@ -319,6 +319,11 @@ export async function tcgByNumber(store, num, total) {
   }));
   return out;
 }
+// Any cards whose name contains the text (used for Trainer and Energy cards).
+export async function tcgFind(text) {
+  const list = await getJSON(TCG + '/cards?name=' + encodeURIComponent(text.trim()));
+  return Array.isArray(list) ? list : [];
+}
 export const tcgCard = id => getJSON(TCG + '/cards/' + encodeURIComponent(id));
 export const setIdOf = c => c.set?.id || (c.localId && c.id.endsWith('-' + c.localId) ? c.id.slice(0, -c.localId.length - 1) : c.id.replace(/-[^-]*$/, ''));
 export const img = (base, q = 'low') => base ? base + '/' + q + '.webp' : '';

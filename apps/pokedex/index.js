@@ -99,7 +99,7 @@ function checkCloud() {
 // list: every saved card online; meta.fromCache: false once the server has answered.
 function merge(list, meta) {
   if (!S) return;
-  const valid = d => d && Array.isArray(d.dex) && d.dex.length && typeof d.name === 'string' && d.qty > 0;
+  const valid = d => d && Array.isArray(d.dex) && (d.dex.length || d.cat) && typeof d.name === 'string' && d.qty > 0;
   const remote = new Map(list.filter(valid).map(({ _id, ...d }) => [_id, d]));
   let changed = false;
   S.gone ||= {};
@@ -143,6 +143,12 @@ const onApp = () => ctx.route.app === 'pokedex';
 
 // ---------- collection helpers ----------
 function counts() { const m = new Map(); for (const c of S.cards) for (const d of c.dex) m.set(d, (m.get(d) || 0) + c.qty); return m; }
+// Trainer and Energy cards have no Pokémon (dex: []) and a category instead.
+const MISC = { trainer: { title: 'Trainer cards', one: 'Trainer card', sub: 'Items, Supporters, Stadiums and Tools' }, energy: { title: 'Energy cards', one: 'Energy card', sub: 'Basic and Special Energy' } };
+const guessCat = name => (/\benergy\b/i.test(name) ? 'energy' : 'trainer');
+const catOf = c => (c.dex?.length ? null : c.cat || guessCat(c.name));
+const IMISC = { trainer: svg('<circle cx="12" cy="7" r="3.5"/><path d="M5 21v-1.5A5.5 5.5 0 0 1 10.5 14h3a5.5 5.5 0 0 1 5.5 5.5V21"/>'), energy: svg('<circle cx="12" cy="12" r="9"/><path d="M13 6l-4 7h4l-2 5 5-8h-4z"/>') };
+const miscCards = cat => S.cards.filter(c => catOf(c) === cat);
 const cardsOf = id => S.cards.filter(c => c.dex.includes(id)).sort((a, b) => b.added - a.added);
 const totalCards = () => S.cards.reduce((s, c) => s + c.qty, 0);
 const cardImg = (c, q = 'low') => c.img ? scan.img(c.img, q) : c.photo || '';
@@ -203,11 +209,15 @@ function loadSet(sid) {
   if (setInfo.has(sid) && setInfo.get(sid) !== 'error') return;
   setInfo.set(sid, 'loading');
   scan.tcgSet(sid).then(full => {
-    const count = new Map();
-    for (const c of full.cards || []) { const d = dexOfName(c.name); if (d) count.set(d, (count.get(d) || 0) + 1); }
-    setInfo.set(sid, { name: full.name || sid, count });
+    const count = new Map(), misc = { trainer: [], energy: [] }, official = full.cardCount?.official || SETS?.find(x => x.id === sid)?.official || null;
+    for (const c of full.cards || []) {
+      const d = dexOfName(c.name);
+      if (d) count.set(d, (count.get(d) || 0) + 1);
+      else misc[guessCat(c.name)].push({ ...c, sid, setName: full.name || sid, official });
+    }
+    setInfo.set(sid, { name: full.name || sid, count, misc });
   }).catch(() => setInfo.set(sid, 'error'))
-    .finally(() => { if (onApp() && ctx.route.view === 'dex' && ui.set === sid) ctx.refresh(); });
+    .finally(() => { if (onApp() && (ctx.route.view === 'dex' || ctx.route.view === 'misc') && ui.set === sid && !ctx.sheet.isOpen) ctx.refresh(); });
 }
 const ownedSets = () => { const m = new Map(); for (const c of S.cards) if (c.setId) m.set(c.setId, c.set || c.setId); return m; };
 const setName = sid => setInfo.get(sid)?.name || ownedSets().get(sid) || SETS?.find(x => x.id === sid)?.name || sid;
@@ -247,6 +257,13 @@ function vDex() {
       if (ids.length) grid = `<section class="pd-gen" data-g="0"><div class="pd-grid" style="padding-top:14px">${ids.sort(by).map(tile).join('')}</div></section>`;
     }
   }
+  if ((!ui.set || info?.count) && !ui.gen && !ui.type) grid += `<section class="pd-gen" data-g="misc"><h3>Misc <small>Trainer and Energy cards</small></h3><div class="pd-grid">${Object.keys(MISC).map(cat => {
+    const mine = miscCards(cat).filter(c => !ui.set || c.setId === ui.set), n = mine.reduce((a, c) => a + c.qty, 0);
+    const inSet = info?.misc?.[cat], have = inSet ? new Set(mine.map(c => c.tcg)).size : 0;
+    if (ui.f === 'have' && !n) return '';
+    if (ui.f === 'need' && inSet && have >= inSet.length) return '';
+    return `<a class="pd-tile pd-misct${n ? '' : ' miss'}" href="#/pokedex/misc/${cat}" data-k="${cat} misc ${cat === 'trainer' ? 'item supporter stadium tool' : ''} 0"><span class="pd-mi">${IMISC[cat]}</span><small>${inSet ? `${have}/${inSet.length} in this set` : `${n} card${n === 1 ? '' : 's'}`}</small><b>${MISC[cat].title}</b>${n ? `<i class="pd-q">${n}</i>` : ''}</a>`;
+  }).join('')}</div></section>`;
   const setCards = ui.set ? S.cards.filter(c => c.setId === ui.set).reduce((a, c) => a + c.qty, 0) : totalCards();
   return `<section class="pd-hero">
       <p>${ui.set ? 'Caught in ' + esc(setName(ui.set)) : 'Caught'}</p><div class="big num">${fmt(caught)}<span> / ${ui.set && !info?.count ? '…' : fmt(total)}</span></div>
@@ -267,7 +284,7 @@ function filterDex(el) {
     let vis = 0;
     for (const t of sec.querySelectorAll('.pd-tile')) {
       const [key, id] = t.dataset.k.split(' ');
-      const ok = !q || (k && key.includes(k)) || (/^\d+$/.test(n) && id.startsWith(n));
+      const ok = !q || (k && t.dataset.k.replace(/ \d+$/, '').replace(/ /g, '').includes(k)) || (/^\d+$/.test(n) && id !== '0' && id.startsWith(n));
       t.hidden = !ok; if (ok) vis++;
     }
     sec.hidden = !vis; if (vis) any = true;
@@ -320,6 +337,37 @@ function vMon() {
     ${evoHTML(id)}`;
 }
 
+// ---------- Misc: Trainer and Energy cards ----------
+function vMisc() {
+  const cat = MISC[ctx.route.arg] ? ctx.route.arg : 'trainer', M = MISC[cat];
+  loadSets();
+  const info = ui.set ? setInfo.get(ui.set) : null;
+  if (ui.set && !info?.count) loadSet(ui.set);
+  const mine = miscCards(cat).sort((a, b) => b.added - a.added), n = mine.reduce((a, c) => a + c.qty, 0);
+  let check = '';
+  if (ui.set) {
+    if (!info?.misc) check = info === 'error' ? `<div class="empty">Couldn’t load ${esc(setName(ui.set))}.<br><br><button class="btn ghost" data-setretry="1">Try again</button></div>` : `<div class="empty pd-loading">Loading ${esc(setName(ui.set))}…</div>`;
+    else {
+      const list = info.misc[cat], qty = id => S.cards.filter(c => c.tcg === id).reduce((a, c) => a + c.qty, 0), have = list.filter(c => qty(c.id)).length;
+      check = `<div class="sec"><h2>${esc(setName(ui.set))}</h2><p class="sub">${list.length ? `You have ${have} of ${list.length}. Tap a missing card to add it.` : `No ${M.title.toLowerCase()} listed for this set.`}</p></div>
+        ${list.length ? `<div class="pd-cgrid">${list.map(c => { const q = qty(c.id), mineCard = q && S.cards.find(x => x.tcg === c.id);
+          return `<button class="pd-ct${q ? '' : ' pd-missing'}" ${q ? `data-card="${esc(mineCard.id)}"` : `data-addset="${esc(c.id)}"`}>${q > 1 ? `<span class="pd-cq">×${q}</span>` : ''}${pic(c.image && scan.img(c.image), c.name, 0)}<b>${esc(c.name)}</b><small>${esc(c.localId)}${c.official ? '/' + c.official : ''}${q ? ' · You have it' : ''}</small></button>`; }).join('')}</div>` : ''}`;
+    }
+  }
+  return `<section class="pd-mon pd-miscbg">
+      <div class="pd-mnav"><a class="pd-backl" href="#/pokedex/dex">${I.back}Pokédex</a><span></span></div>
+      <span class="pd-mbig">${IMISC[cat]}</span>
+      <h2>${M.title}</h2><p class="pd-genus">${M.sub}</p>
+      <p class="pd-status ${n ? 'got' : ''}">${n ? `${n} card${n > 1 ? 's' : ''}${mine.length !== n ? ` · ${mine.length} different` : ''}` : 'None yet'}</p>
+    </section>
+    <div class="pd-tools"><span class="lbl" style="margin:0">Set checklist</span>${setSelect()}</div>
+    ${check}
+    <div class="sec"><h2>Your ${M.title.toLowerCase()}</h2><p class="sub">${n ? 'From every set' : `You haven’t added any ${M.title.toLowerCase()} yet.`}</p></div>
+    ${mine.length ? `<div class="pd-cards">${mine.map(c => cardTile(c, true)).join('')}</div>` : ''}
+    <div class="acts pad"><a class="btn" href="#/pokedex/scan" data-scanmisc="${cat}">Scan a card</a><button class="btn ghost" data-tfind="${cat}">Find by name</button></div>
+    <div class="acts pad" style="margin-top:2px"><button class="lnk" data-tmanual="${cat}">Card not in the database? Add it manually</button></div>`;
+}
+
 // ---------- all my cards ----------
 function vCards() {
   const total = totalCards(), mons = counts().size;
@@ -328,11 +376,11 @@ function vCards() {
   let list = [...S.cards], body = '';
   if (ui.sort === 'recent') { list.sort((a, b) => b.added - a.added); body = `<div class="pd-cards">${list.map(c => cardTile(c, true)).join('')}</div>`; }
   else {
-    const key = ui.sort === 'dex' ? c => Math.min(...c.dex) : c => c.set || 'Other';
+    const key = ui.sort === 'dex' ? c => (c.dex.length ? Math.min(...c.dex) : 1e6 + (catOf(c) === 'energy' ? 1 : 0)) : c => c.set || 'Other';
     const groups = new Map();
     for (const c of list) { const k = key(c); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
     const ks = [...groups.keys()].sort((a, b) => (typeof a === 'number' ? a - b : String(a).localeCompare(b)));
-    body = ks.map(k => `<section class="pd-grp"><h3>${ui.sort === 'dex' ? `<a href="#/pokedex/mon/${k}">${no4(k)} ${esc(mon(k)?.n || '')}</a>` : esc(k)}</h3><div class="pd-cards">${groups.get(k).sort((a, b) => String(a.num).localeCompare(String(b.num), undefined, { numeric: true })).map(c => cardTile(c, true)).join('')}</div></section>`).join('');
+    body = ks.map(k => `<section class="pd-grp"><h3>${ui.sort === 'dex' ? (k >= 1e6 ? `<a href="#/pokedex/misc/${k > 1e6 ? 'energy' : 'trainer'}">${k > 1e6 ? 'Energy cards' : 'Trainer cards'}</a>` : `<a href="#/pokedex/mon/${k}">${no4(k)} ${esc(mon(k)?.n || '')}</a>`) : esc(k)}</h3><div class="pd-cards">${groups.get(k).sort((a, b) => String(a.num).localeCompare(String(b.num), undefined, { numeric: true })).map(c => cardTile(c, true)).join('')}</div></section>`).join('');
   }
   return `<section class="pd-hero"><p>Your cards</p><div class="big num">${fmt(total)}</div>
       <div class="meta"><span>${fmt(S.cards.length)} different</span><span>${fmt(mons)} Pokémon caught</span></div></section>${syncRow()}
@@ -355,14 +403,14 @@ function filterCards(el) {
 function cardSheet(id) {
   const c = S.cards.find(x => x.id === id); if (!c) return;
   const big = cardImg(c, 'high');
-  const rows = [['Set', c.set], ['Number', numText(c)], ['Rarity', c.rarity], ['Finish', FINISH[c.finish]], ['Pokédex', c.dex.map(d => no4(d) + ' ' + (mon(d)?.n || '')).join(', ')], ['Added', new Date(c.added).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })]].filter(r => r[1]);
+  const rows = [['Set', c.set], ['Number', numText(c)], ['Rarity', c.rarity], ['Finish', FINISH[c.finish]], ['Pokédex', c.dex.length ? c.dex.map(d => no4(d) + ' ' + (mon(d)?.n || '')).join(', ') : MISC[catOf(c)].one], ['Added', new Date(c.added).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })]].filter(r => r[1]);
   const onMon = ctx.route.view === 'mon';
   ctx.sheet.open(`<div class="pd-sheetcard">${pic(big, c.name, c.dex[0], false)}</div>
     ${!c.img ? `<div class="acts" style="margin:-4px 0 10px"><label class="btn ghost">${c.photo ? 'Change photo' : 'Add your photo'}<input type="file" accept="image/*" id="cPhoto" hidden></label></div>` : ''}
     <h3>${esc(c.name)}</h3>
     <div class="rows" style="margin:0">${rows.map(([a, b]) => `<div class="row"><span>${esc(a)}</span><span>${esc(b)}</span></div>`).join('')}
       <div class="row"><span>Copies</span><span class="pd-step"><button type="button" class="ib" data-q="-1" aria-label="One fewer">−</button><b class="num" id="cQty">${c.qty}</b><button type="button" class="ib" data-q="1" aria-label="One more">+</button></span></div></div>
-    ${!onMon ? `<div class="chips" style="margin-top:14px">${c.dex.map(d => `<a class="chip pd-chipl" href="#/pokedex/mon/${d}">See ${esc(mon(d)?.n || no4(d))} in the Pokédex</a>`).join('')}</div>` : ''}
+    ${!onMon ? `<div class="chips" style="margin-top:14px">${c.dex.length ? c.dex.map(d => `<a class="chip pd-chipl" href="#/pokedex/mon/${d}">See ${esc(mon(d)?.n || no4(d))} in the Pokédex</a>`).join('') : ctx.route.view !== 'misc' ? `<a class="chip pd-chipl" href="#/pokedex/misc/${catOf(c)}">See all ${MISC[catOf(c)].title.toLowerCase()}</a>` : ''}</div>` : ''}
     <div class="acts"><button class="btn danger" id="cDel">Remove</button><button class="btn" id="cDone">Done</button></div>`, p => {
     p.onchange = async e => {
       if (e.target.id !== 'cPhoto' || !e.target.files[0]) return;
@@ -424,7 +472,7 @@ function vScan() {
       <button class="lnk" id="pdType">Find by name</button>
     </div>${lastHTML(last)}`;
 }
-const lastHTML = c => c ? `<a class="banner pd-last" href="#/pokedex/mon/${c.dex[0]}">${cardImg(c) ? `<img src="${esc(cardImg(c))}" alt="">` : ''}<span><b>Added ${esc(c.name)}</b><br><small>${esc(cardSub(c) || 'to your Pokédex')}</small></span><span class="lnk">View</span></a>` : '';
+const lastHTML = c => c ? `<a class="banner pd-last" href="${c.dex.length ? '#/pokedex/mon/' + c.dex[0] : '#/pokedex/misc/' + catOf(c)}">${cardImg(c) ? `<img src="${esc(cardImg(c))}" alt="">` : ''}<span><b>Added ${esc(c.name)}</b><br><small>${esc(cardSub(c) || 'to your Pokédex')}</small></span><span class="lnk">View</span></a>` : '';
 const HINT = 'Fill the frame with the card, avoid glare, then tap the button';
 const HINT_NUM = 'Hold the bottom of the card close so the number, like 223/197, fills the box';
 const CAM_NONE = 'This phone or browser can’t use the camera here';
@@ -436,11 +484,13 @@ function pickHTML() {
       ${p ? '<button class="lnk" id="pdChange">Change</button>' : ''}</div>`;
   const cands = (sc.cands || []).filter(c => c.dex !== sc.dex).slice(0, 6);
   const guess = !p && cands.length ? `<p class="note">Is it one of these?</p><div class="pd-guess">${cands.map(c => `<button class="pd-evo" data-pick="${c.dex}"><img src="${sprite(c.dex)}" alt="" width="96" height="96" crossorigin="anonymous"><b>${esc(mon(c.dex).n)}</b></button>`).join('')}</div><p class="note">Or type its name:</p>` : '';
-  if (!p && sc.hits?.length) return head + `<p class="note">Cards numbered ${esc(sc.num)}/${sc.total}. Which one is yours?</p><div class="pd-cgrid">${sc.hits.map(c => `<button class="pd-ct" data-tcg="${esc(c.id)}">${pic(c.image && scan.img(c.image), c.name, c.dex)}<b>${esc(c.name)}</b><small>${esc(c.setName)} · ${esc(c.localId)}/${c.official}</small></button>`).join('')}</div>
+  if (sc.trainer) return trainerHTML();
+  if (!p && sc.hits?.length) return `<div class="pd-found"><div><b>${sc.hits.length > 1 ? 'Which card is yours?' : esc(sc.hits[0].name)}</b><small>Card ${esc(sc.num)}/${sc.total}</small></div></div>` + `<p class="note">${sc.hits.length > 1 ? `Cards numbered ${esc(sc.num)}/${sc.total}. Which one is yours?` : `Card ${esc(sc.num)}/${sc.total}`}</p><div class="pd-cgrid">${sc.hits.map(c => `<button class="pd-ct" data-tcg="${esc(c.id)}">${pic(c.image && scan.img(c.image), c.name, c.dex)}<b>${esc(c.name)}</b><small>${esc(c.setName)} · ${esc(c.localId)}/${c.official}</small></button>`).join('')}</div>
     <div class="acts pad"><button class="lnk" id="pdAgain">${sc.back ? 'Cancel' : 'Scan another card'}</button></div>`;
   const tip = !p && sc.shot && !sc.strip && !sc.manual ? `<div class="banner pd-tip"><span><b>Shiny or full-art card?</b><br><small>Scan just the number at the bottom instead. It finds the exact card.</small></span><button class="btn" id="pdNumMode">Scan number</button></div>` : '';
   if (!p || sc.changing) return head + tip + guess + `<div class="pad"><input class="fld" id="pdName" placeholder="Pokémon name or number" autocomplete="off" value="${esc(sc.nameQ || '')}"><div id="pdSugg" class="pd-sugg">${suggHTML(sc.nameQ || '')}</div></div>
-    <div class="acts pad"><button class="btn ghost" id="pdAgain">${sc.back ? 'Cancel' : 'Scan again'}</button></div>`;
+    <div class="acts pad"><button class="btn ghost" id="pdAgain">${sc.back ? 'Cancel' : 'Scan again'}</button></div>
+    <div class="acts pad" style="margin-top:2px"><button class="lnk" data-tfind="trainer">It’s a Trainer or Energy card</button></div>`;
   let body;
   if (sc.err) body = `<div class="empty">${esc(sc.err)}<br><br><button class="btn ghost" id="pdRetryNet">Try again</button></div>`;
   else if (!sc.results) body = `<div class="empty pd-loading">Finding ${esc(p.n)} cards…</div>`;
@@ -456,6 +506,40 @@ function pickHTML() {
     <div class="acts pad"><button class="btn ghost" id="pdOwn">Not listed? Add it manually</button></div>
     <div class="acts pad" style="margin-top:4px"><button class="lnk" id="pdAgain">${sc.back ? 'Cancel' : 'Scan another card'}</button></div>`;
 }
+// Find a Trainer or Energy card by its name.
+let tTimer = 0;
+function trainerHTML() {
+  return `<div class="pd-found"><div><b>Trainer or Energy card</b><small>Search by the card’s name, like Arven, Rare Candy or Fire Energy.</small></div></div>
+    <div class="pad"><input class="fld" id="pdTName" placeholder="Card name" autocomplete="off" value="${esc(sc.tq || '')}"></div>
+    <div id="pdTRes">${tResHTML()}</div>
+    <div class="acts pad"><button class="btn ghost" data-tmanual="${sc.trainer === 'energy' ? 'energy' : 'trainer'}">Not listed? Add it manually</button></div>
+    <div class="acts pad" style="margin-top:4px"><button class="lnk" id="pdAgain">${sc.back ? 'Cancel' : 'Scan a card instead'}</button></div>`;
+}
+function tResHTML() {
+  if (!sc.tq || sc.tq.trim().length < 3) return '<p class="note">Type at least 3 letters.</p>';
+  if (sc.tres === 'loading') return '<div class="empty pd-loading">Searching…</div>';
+  if (sc.tres === 'error') return '<div class="empty">Couldn’t reach the card database. Check your internet and try again.</div>';
+  if (!sc.hits?.length) return `<div class="empty">No Trainer or Energy cards called “${esc(sc.tq.trim())}”.</div>`;
+  return `<p class="note">${sc.hits.length} card${sc.hits.length > 1 ? 's' : ''}, newest sets first. Tap yours.</p><div class="pd-cgrid">${sc.hits.map(c => `<button class="pd-ct" data-tcg="${esc(c.id)}">${pic(c.image && scan.img(c.image), c.name, 0)}<b>${esc(c.name)}</b><small>${esc(c.setName)} · ${esc(c.localId)}${c.official ? '/' + c.official : ''}</small></button>`).join('')}</div>`;
+}
+function searchTrainers() {
+  clearTimeout(tTimer);
+  const q = (sc.tq || '').trim(), box = () => document.getElementById('pdTRes');
+  if (q.length < 3) { sc.hits = []; sc.tres = null; if (box()) box().innerHTML = tResHTML(); return; }
+  sc.tres = 'loading'; if (box()) box().innerHTML = tResHTML();
+  tTimer = setTimeout(async () => {
+    try {
+      const [list, sets] = await Promise.all([scan.tcgFind(q), scan.tcgSets(ctx.store).catch(() => [])]);
+      if ((sc.tq || '').trim() !== q) return;
+      const byId = new Map(sets.map((x, i) => [x.id, { ...x, i }]));
+      sc.hits = list.filter(c => !dexOfName(c.name)).map(c => { const sid = scan.setIdOf(c), st = byId.get(sid); return { ...c, sid, setName: st?.name || sid, official: st?.official || null, ord: st?.i ?? -1, cat: guessCat(c.name) }; })
+        .filter(c => !scan.isPocket(c.sid)).sort((a, b) => b.ord - a.ord).slice(0, 120);
+      sc.tres = 'ok';
+    } catch (e) { if ((sc.tq || '').trim() === q) sc.tres = 'error'; }
+    if (box()) box().innerHTML = tResHTML();
+  }, 400);
+}
+
 function suggHTML(q) {
   q = q.trim(); if (!q) return '';
   const k = scan.nkey(q), n = q.replace(/^#/, '').replace(/^0+/, '');
@@ -540,11 +624,11 @@ async function readNum(canvas) {
   try { hits = (await scan.tcgByNumber(ctx.store, r.num, r.total)).map(h => ({ ...h, dex: dexOfName(h.name) })); }
   catch (e) { if (sc.tok === tok) back('Check your internet and try again.', 'Couldn’t reach the card database'); return; }
   if (sc.tok !== tok || !scanView()) return;
-  const mons = hits.filter(h => h.dex);
   if (!hits.length) return back('Japanese and other Asian-language cards use their own numbers, so they aren’t in the card database. You can add it yourself.', `No card numbered ${r.num}/${r.total}`);
-  if (!mons.length) return back(`The database says ${r.num}/${r.total} is ${hits[0].name}, which isn’t a Pokémon card. If that’s wrong, add it yourself.`, 'Not a Pokémon card');
-  if (mons.length === 1 || new Set(mons.map(h => h.dex)).size === 1) return openPick(mons[0].dex, { num: r.num, total: r.total, cands: [] });
-  openPick(null, { num: r.num, total: r.total, cands: [], hits: mons });
+  const mons = hits.filter(h => h.dex);
+  if (mons.length === hits.length && (mons.length === 1 || new Set(mons.map(h => h.dex)).size === 1)) return openPick(mons[0].dex, { num: r.num, total: r.total, cands: [] });
+  openPick(null, { num: r.num, total: r.total, cands: [], hits }); // several cards, or a Trainer/Energy card: pick it
+  if (hits.length === 1) addTcg(hits[0]);
 }
 function openPick(dex, extra = {}, quiet) {
   sc = { ...sc, step: 'pick', dex, results: null, err: '', changing: false, nameQ: '', hits: null, ...extra };
@@ -593,12 +677,15 @@ async function addTcg(brief) {
   const base = { tcg: brief.id, name: brief.name, set: brief.setName, setId: brief.sid, num: brief.localId, total: brief.official, img: brief.image || null };
   const draw = (full) => {
     const variants = full?.variants, dexIds = (full?.dexId || []).filter(d => d >= 1 && d <= DEX.length);
-    const dex = dexIds.length ? dexIds : [sc.dex || brief.dex];
-    const info = { ...base, rarity: full?.rarity || '', dex, set: full?.set?.name || base.set, total: full?.set?.cardCount?.official || base.total };
+    const one = sc.dex || brief.dex, dex = dexIds.length ? dexIds : one ? [one] : [];
+    const fcat = String(full?.category || '').toLowerCase();
+    const cat = dex.length ? undefined : fcat === 'energy' ? 'energy' : fcat === 'trainer' ? 'trainer' : brief.cat || guessCat(brief.name);
+    const info = { ...base, rarity: full?.rarity || '', dex, cat, set: full?.set?.name || base.set, total: full?.set?.cardCount?.official || base.total };
     ctx.sheet.open(`<div class="pd-sheetcard">${info.img ? pic(scan.img(info.img, 'high'), info.name, dex[0], false) : sc.canvas ? `<img src="${sc.shot}" alt="">` : noPic(info.name, dex[0])}</div>
       ${!info.img && sc.canvas ? '<p class="sub" style="text-align:center">No picture in the card database, so your scan will be used.</p>' : ''}
       <h3>${esc(info.name)}</h3><p class="sub">${esc([info.set, numText(info), info.rarity].filter(Boolean).join(' · '))}</p>
       ${dex.length > 1 ? `<p class="sub">Counts for ${dex.map(d => esc(mon(d).n)).join(' and ')} in your Pokédex.</p>` : ''}
+      ${cat ? `<p class="sub">Goes in Misc · ${MISC[cat].title}.</p>` : ''}
       ${full ? '' : '<p class="sub">Loading card details…</p>'}
       ${finishChips(variants, sc.finish)}${stepper}
       <div class="acts"><button class="btn ghost" data-close>Back</button><button class="btn" id="aOk">Add to Pokédex</button></div>`, p => bindAdd(p, o => addCard({ ...info, ...o })));
@@ -608,11 +695,12 @@ async function addTcg(brief) {
 }
 // Not in the database (or offline): save with the scan photo and what was typed.
 function addOwn() {
-  const p = mon(sc.dex);
-  ctx.sheet.open(`<h3>Add ${esc(p.n)} card</h3>
+  const p = sc.dex ? mon(sc.dex) : null, mcat = p ? null : (sc.cat || 'trainer');
+  ctx.sheet.open(`<h3>${p ? `Add ${esc(p.n)} card` : 'Add a Trainer or Energy card'}</h3>
+    ${p ? '' : `<span class="lbl">Kind</span><div class="chips" id="oCat">${Object.keys(MISC).map(k => `<button type="button" class="chip" data-ocat="${k}" aria-pressed="${k === mcat}">${MISC[k].one}</button>`).join('')}</div>`}
     ${sc.canvas ? `<div class="pd-sheetcard small"><img src="${sc.shot}" alt=""></div>` : `<div class="pd-sheetcard small" id="oPicWrap" hidden><img id="oPic" alt=""></div>
     <label class="btn ghost wide" style="margin-bottom:6px">Add a photo of the card (optional)<input type="file" accept="image/*" id="oPhoto" hidden></label>`}
-    <label class="lbl" for="oN">Card name</label><input class="fld" id="oN" maxlength="60" value="${esc(p.n)}">
+    <label class="lbl" for="oN">Card name</label><input class="fld" id="oN" maxlength="60" value="${esc(p ? p.n : '')}" ${p ? '' : 'placeholder="e.g. Rare Candy" required'}>
     <label class="lbl" for="oS">Set (optional)</label><input class="fld" id="oS" maxlength="60" placeholder="e.g. Surging Sparks, or a Japanese set like sv3">
     <label class="lbl" for="oNum">Number (optional)</label><input class="fld" id="oNum" maxlength="20" placeholder="e.g. 025/191" value="${esc(sc.num ? sc.num + (sc.total ? '/' + sc.total : '') : '')}">
     ${finishChips(null, 'normal')}${stepper}
@@ -625,8 +713,12 @@ function addOwn() {
     };
     bindAdd(el, o => {
       const [num, total] = el.querySelector('#oNum').value.trim().split('/').map(s => s.trim());
-      addCard({ tcg: null, name: el.querySelector('#oN').value.trim() || p.n, set: el.querySelector('#oS').value.trim(), num: num || '', total: +total || null, img: null, photo, rarity: '', dex: [sc.dex], ...o });
+      const name = el.querySelector('#oN').value.trim() || p?.n;
+      if (!name) { el.querySelector('#oN').focus(); return ctx.toast('Type the card’s name'); }
+      const cat = p ? undefined : el.querySelector('[data-ocat][aria-pressed=true]')?.dataset.ocat || 'trainer';
+      addCard({ tcg: null, name, set: el.querySelector('#oS').value.trim(), num: num || '', total: +total || null, img: null, photo, rarity: '', dex: p ? [sc.dex] : [], cat, ...o });
     });
+    el.addEventListener('click', e => { const k = e.target.closest('[data-ocat]'); if (k) el.querySelectorAll('[data-ocat]').forEach(x => x.setAttribute('aria-pressed', x === k)); });
   });
 }
 function addCard(info) {
@@ -635,7 +727,7 @@ function addCard(info) {
   let c = info.tcg && S.cards.find(x => x.tcg === info.tcg && x.finish === info.finish);
   if (c) c.qty += info.qty;
   else { if (!info.img && !info.photo && sc.canvas) info.photo = scan.thumb(sc.canvas);
-    c = { id: uid(), tcg: info.tcg, name: info.name, dex: info.dex, set: info.set || '', setId: info.setId || '', num: info.num || '', total: info.total || null, rarity: info.rarity || '', img: info.img || null, photo: info.photo || null, finish: info.finish, qty: info.qty, added: Date.now() }; S.cards.push(c); }
+    c = { id: uid(), tcg: info.tcg, name: info.name, dex: info.dex, set: info.set || '', setId: info.setId || '', num: info.num || '', total: info.total || null, rarity: info.rarity || '', img: info.img || null, photo: info.photo || null, finish: info.finish, qty: info.qty, added: Date.now() }; if (info.cat) c.cat = info.cat; S.cards.push(c); }
   save();
   const back = sc.back;
   sc = { step: 'camera', last: c };
@@ -662,12 +754,15 @@ function bindScan(el) {
     const pk = t.closest('[data-pick]'); if (pk) { if (sc.manual) { sc.dex = +pk.dataset.pick; addOwn(); } else openPick(+pk.dataset.pick); }
     if (t.closest('#pdManual')) { sc.manual = true; openPick(null, { cands: sc.cands || [], hits: null }); }
     if (t.closest('#pdRetryNet')) { loadCards(); ctx.refresh(); }
+    const tf = t.closest('[data-tfind]'); if (tf) { sc = { ...sc, step: 'pick', trainer: tf.dataset.tfind, hits: [], tres: null, tq: sc.tq || '' }; ctx.refresh(); setTimeout(() => document.getElementById('pdTName')?.focus(), 60); return; }
+    const tm = t.closest('[data-tmanual]'); if (tm) { sc.dex = null; sc.cat = tm.dataset.tmanual; addOwn(); return; }
     const ct = t.closest('[data-tcg]'); if (ct) addTcg((sc.results || []).find(r => r.id === ct.dataset.tcg) || (sc.hits || []).find(r => r.id === ct.dataset.tcg));
     if (t.closest('#pdOwn')) addOwn();
   };
   el.oninput = e => {
     if (e.target.id === 'pdName') { sc.nameQ = e.target.value; el.querySelector('#pdSugg').innerHTML = suggHTML(sc.nameQ); }
     if (e.target.id === 'pdNum') { sc.num = e.target.value; filterNum(el); }
+    if (e.target.id === 'pdTName') { sc.tq = e.target.value; searchTrainers(); }
   };
   el.onkeydown = e => { if (e.target.id === 'pdName' && e.key === 'Enter') el.querySelector('[data-pick]')?.click(); };
   el.onchange = async e => {
@@ -690,7 +785,7 @@ export default {
     { id: 'scan', label: 'Scan', icon: I.scan, primary: true },
     { id: 'cards', label: 'My cards', icon: I.cards },
   ],
-  views: { mon: 'dex' },
+  views: { mon: 'dex', misc: 'dex' },
 
   async init(c) {
     ctx = c;
@@ -735,7 +830,7 @@ export default {
       return;
     }
     if (view === 'scan') { el.innerHTML = vScan(); bindScan(el); return; }
-    el.innerHTML = { dex: vDex, mon: vMon, cards: vCards }[view]();
+    el.innerHTML = { dex: vDex, mon: vMon, cards: vCards, misc: vMisc }[view]();
     if (view === 'dex' && ui.q) filterDex(el);
     if (view === 'cards' && ui.cq) filterCards(el);
     el.onclick = e => {
@@ -751,6 +846,10 @@ export default {
       const so = t.closest('[data-sort]'); if (so) { ui.sort = so.dataset.sort; ctx.refresh(); }
       const cd = t.closest('[data-card]'); if (cd) cardSheet(cd.dataset.card);
       const sf = t.closest('[data-scanfor]'); if (sf) { sc = { step: 'camera', back: '#/pokedex/mon/' + sf.dataset.scanfor }; }
+      const tf = t.closest('[data-tfind]'); if (tf) { sc = { step: 'pick', trainer: tf.dataset.tfind, hits: [], tres: null, tq: '', back: '#/pokedex/misc/' + tf.dataset.tfind }; ctx.go('#/pokedex/scan'); setTimeout(() => document.getElementById('pdTName')?.focus(), 120); }
+      const tm = t.closest('[data-tmanual]'); if (tm) { sc = { step: 'camera', dex: null, cat: tm.dataset.tmanual, back: '#/pokedex/misc/' + tm.dataset.tmanual }; addOwn(); }
+      const sm = t.closest('[data-scanmisc]'); if (sm) { sc = { step: 'camera', mode: 'num', back: '#/pokedex/misc/' + sm.dataset.scanmisc }; }
+      const as = t.closest('[data-addset]'); if (as) { const b = setInfo.get(ui.set)?.misc && Object.values(setInfo.get(ui.set).misc).flat().find(x => x.id === as.dataset.addset); if (b) { sc = { step: 'camera', dex: null, back: location.hash }; addTcg(b); } }
       const mf = t.closest('[data-manualfor]'); if (mf) { sc = { step: 'camera', dex: +mf.dataset.manualfor, back: '#/pokedex/mon/' + mf.dataset.manualfor }; addOwn(); }
       const ff = t.closest('[data-findfor]'); if (ff) { sc = { step: 'camera', back: '#/pokedex/mon/' + ff.dataset.findfor }; openPick(+ff.dataset.findfor, { num: '', total: null }, true); ctx.go('#/pokedex/scan'); }
     };
