@@ -12,6 +12,7 @@ What's live, what's next, and what's parked for later. Update this file whenever
 | 2.3 | **Money in** (paybacks, refunds, cashback…) that adds back to what's left; **default sharing** choice for new items in Settings |
 | 2.4 | Income is added as **Money in → Salary** (no income box on the Month screen); earlier income figures converted to Salary entries |
 | 2.5 | Month screen shows each team member's **left to spend**; each person opts in to share only that one number |
+| 2.11 | **Content**: post planner with month calendar, stages, formats, pipeline and insights |
 | 2.10 | Pokédex Misc: Trainer and Energy cards (scan by number, search by name, set checklists, manual add) |
 | 2.8 | Pokédex collection saved online in your Google account and synced across phones |
 | 2.7 | Settings: delete each app’s data separately; a delete password is asked for before any delete |

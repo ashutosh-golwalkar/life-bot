@@ -1,6 +1,6 @@
 // Life Bot offline support.
 // Bump VERSION on every release, and add any new app files to SHELL.
-const VERSION = 'lifebot-v18';
+const VERSION = 'lifebot-v19';
 // Pictures and the card reader, kept across releases (cache-first).
 const MEDIA = 'pokedex-media-v1';
 const SHELL = [
@@ -9,6 +9,7 @@ const SHELL = [
   './apps/registry.js',
   './apps/spare/index.js', './apps/spare/spare.css',
   './apps/pokedex/index.js', './apps/pokedex/scan.js', './apps/pokedex/pokedex.css', './apps/pokedex/dex.json',
+  './apps/content/index.js', './apps/content/content.css',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png',
 ];
 

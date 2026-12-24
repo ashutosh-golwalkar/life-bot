@@ -18,5 +18,6 @@
 //               apps are shared (team.scope), so a new app plugs into the same team automatically.
 import spare from './spare/index.js';
 import pokedex from './pokedex/index.js';
+import content from './content/index.js';
 
-export default [spare, pokedex];
+export default [spare, pokedex, content];

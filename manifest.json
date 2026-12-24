@@ -18,6 +18,7 @@
   "shortcuts": [
     { "name": "Add expense", "url": "./#/spare/add", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "Spare insights", "url": "./#/spare/insights", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Scan Pokémon card", "url": "./#/pokedex/scan", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+    { "name": "Scan Pokémon card", "url": "./#/pokedex/scan", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Plan a post", "url": "./#/content/new", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

@@ -8,6 +8,7 @@ One installable app for running your life. Each tool is a small app inside Life 
 | App | What it does |
 |---|---|
 | **Pokédex** | All 1,025 Pokémon with basic details (types, height, weight, abilities, stats, evolutions). Scan a Pokémon card with the camera to add it: the name and number are read on the phone and matched in the free [TCGdex](https://tcgdex.dev) card database. Each Pokémon's page lists the cards you own of it, and **My cards** shows the whole collection |
+| **Content** | Plan and track Instagram and YouTube posts on a month calendar. Each post has a format (Reel, Carousel, Video, Short…), moves through stages (Idea → Scripted → Shot → Edited → Scheduled → Posted) and gets its views, likes, comments and saves after posting. **Pipeline** shows every post by stage; **Insights** shows totals, best post, average views by format and posts per week |
 | **Spare** | Fixed monthly costs (EMIs, loans, rent) with optional due dates, income as Salary entries, money in (paybacks, refunds), spare money, expenses by category, savings history, and a Team view of shared expenses |
 
 ## Install on Android
@@ -30,6 +31,7 @@ vendor/             pinned Firebase build
 core/styles.css     theme and shared components
 apps/registry.js    list of apps + the app module contract
 apps/spare/         Spare: index.js (logic + views), spare.css
+apps/content/       Content: index.js (calendar, pipeline, insights), content.css
 apps/pokedex/       Pokédex: index.js (views), scan.js (camera, OCR, TCGdex), dex.json (1,025 Pokémon from PokéAPI), pokedex.css
 sw.js               offline cache
 manifest.json       install info
