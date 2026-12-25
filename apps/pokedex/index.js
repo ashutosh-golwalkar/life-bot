@@ -48,7 +48,7 @@ const sig = c => JSON.stringify(c, (k, v) => (LOCAL_ONLY.has(k) || k === 'upd' ?
 const toDoc = c => JSON.parse(JSON.stringify(c, (k, v) => (LOCAL_ONLY.has(k) ? undefined : v)));
 const MARK = 'lifebot.pokedex.syncMark';
 const sync = { state: 'off', err: '' };
-let unsync = null, syncUid = null;
+let unsync = null, unbackup = null, syncUid = null, lastBackup = null;
 const inflight = new Set(), delSent = new Set();
 const online = () => ctx.cloud.mine('pokedex');
 
@@ -84,7 +84,7 @@ function pushChanges() {
   for (const id of Object.keys(S.gone)) if (!delSent.has(id)) { delSent.add(id); m.del(id).catch(e => { delSent.delete(id); syncFail(e); }); }
 }
 function syncFail(e) { console.warn('pokedex sync', e); sync.state = 'error'; sync.err = e?.code || ''; showSync(); }
-function stopSync() { unsync?.(); unsync = null; syncUid = null; sync.state = 'off'; inflight.clear(); delSent.clear(); }
+function stopSync() { unsync?.(); unsync = null; unbackup?.(); unbackup = null; lastBackup = null; syncUid = null; sync.state = 'off'; inflight.clear(); delSent.clear(); }
 function checkCloud() {
   if (!S || !ctx.cloud.state.configured) return;
   const u = ctx.cloud.state.user?.uid || null;
@@ -95,6 +95,8 @@ function checkCloud() {
   if (S.cloudUid !== u) { for (const c of S.cards) { delete c.cl; delete c.pushed; } S.gone = {}; S.cloudUid = u; persist(); } // another account: upload everything
   sync.state = 'syncing'; showSync();
   unsync = online().watch(merge, syncFail);
+  // When the daily backup last ran (written by the backup job, see tools/pokedex-backup)
+  unbackup = ctx.cloud.mine('backupInfo').watch(list => { lastBackup = list.find(x => x._id === 'pokedex') || null; showSync(); }, () => {});
 }
 // list: every saved card online; meta.fromCache: false once the server has answered.
 function merge(list, meta) {
@@ -127,8 +129,26 @@ function syncHTML() {
   if (sync.state === 'error') return sync.err.includes('permission')
     ? 'Couldn’t save online: the database isn’t set up for Pokédex yet. Your cards are safe on this phone.'
     : 'Couldn’t save online right now. Your cards are safe on this phone and will be saved later.';
-  if (sync.state === 'ok') return `<b>✓</b> Saved to your Google account${u.email ? ` (${esc(u.email)})` : ''}`;
+  if (sync.state === 'ok') return `<b>✓</b> Saved to your Google account${u.email ? ` (${esc(u.email)})` : ''}${lastBackup?.at ? `<br>Daily backup: ${backupWhen(lastBackup.at)}, ${lastBackup.count} cards` : ''}`;
   return ctx.cloud.state.online ? 'Saving your collection online…' : 'Offline. Changes will be saved online when you’re back.';
+}
+function backupWhen(t) {
+  const d = new Date(t), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5);
+  const time = d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  return (days === 0 ? 'today' : days === 1 ? 'yesterday' : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })) + ' ' + time;
+}
+// A backup file of just the Pokédex, the same format the daily backup writes. Restore it in Settings → Restore.
+async function downloadBackup() {
+  const cards = S.cards.map(toDoc), copies = cards.reduce((n, c) => n + (c.qty || 0), 0);
+  const name = 'pokedex-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+  const blob = new Blob([JSON.stringify({ app: 'life-bot-pokedex', v: 1, exported: new Date().toISOString(), count: cards.length, copies, cards }, null, 1)], { type: 'application/json' });
+  try {
+    const file = new File([blob], name, { type: 'application/json' });
+    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'Pokédex backup' }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  ctx.toast('Backup downloaded');
 }
 function showSync() { const el = document.getElementById('pdSync'); if (el) el.innerHTML = syncHTML(); }
 const syncRow = () => ctx.cloud.state.configured ? `<p class="pd-sync" id="pdSync">${syncHTML()}</p>` : '';
@@ -386,7 +406,9 @@ function vCards() {
       <div class="meta"><span>${fmt(S.cards.length)} different</span><span>${fmt(mons)} Pokémon caught</span></div></section>${syncRow()}
     <div class="pd-tools"><input class="fld" type="search" id="pdCQ" placeholder="Search cards or sets" value="${esc(ui.cq)}" autocomplete="off">
       <div class="pd-ddrow"><label class="pd-dd">${ISORT}<select id="pdCSort" aria-label="Sort">${Object.entries(CSORT).map(([k, v]) => `<option value="${k}" ${ui.sort === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div></div>
-    <div id="pdCList">${body}</div><div class="empty" id="pdNone" hidden>No cards match that search.</div>`;
+    <div id="pdCList">${body}</div><div class="empty" id="pdNone" hidden>No cards match that search.</div>
+    <div class="acts pad" style="margin-top:20px"><button class="btn ghost" data-pdbackup="1">Download a backup of your cards</button></div>
+    <p class="note" style="text-align:center;margin:6px 16px 0">A JSON file of your whole collection. To restore it, use Settings → Restore.</p>`;
 }
 function filterCards(el) {
   const q = ui.cq.trim().toLowerCase(); let any = false;
@@ -814,6 +836,24 @@ export default {
     loadDex().catch(() => {});
   },
 
+  // Settings → Restore with a Pokédex backup file: adds back every card in it (newer copies win, nothing is removed).
+  importLegacy(obj) {
+    if (obj?.app !== 'life-bot-pokedex' || !Array.isArray(obj.cards)) return false;
+    const d = ctx.store.get('data'), T = d && Array.isArray(d.cards) ? d : blank();
+    T.gone ||= {};
+    for (const b of obj.cards) {
+      if (!b?.id || !Array.isArray(b.dex) || typeof b.name !== 'string' || !(b.qty > 0)) continue;
+      const c = { ...b }; for (const k of LOCAL_ONLY) delete c[k];
+      const i = T.cards.findIndex(x => x.id === c.id);
+      if (i < 0) T.cards.push(c); else if ((c.upd || 0) > (T.cards[i].upd || 0)) T.cards[i] = c;
+      delete T.gone[c.id];
+    }
+    for (const c of T.cards) { delete c.cl; delete c.pushed; } // check everything against the online copy again
+    T.ids = T.cards.map(c => c.id);
+    ctx.store.set('data', T);
+    return true;
+  },
+
   onlineCopy: () => !!(ctx?.cloud.state.configured && ctx.cloud.state.user),
   async deleteOnline() {
     stopSync();
@@ -850,6 +890,7 @@ export default {
       const tm = t.closest('[data-tmanual]'); if (tm) { sc = { step: 'camera', dex: null, cat: tm.dataset.tmanual, back: '#/pokedex/misc/' + tm.dataset.tmanual }; addOwn(); }
       const sm = t.closest('[data-scanmisc]'); if (sm) { sc = { step: 'camera', mode: 'num', back: '#/pokedex/misc/' + sm.dataset.scanmisc }; }
       const as = t.closest('[data-addset]'); if (as) { const b = setInfo.get(ui.set)?.misc && Object.values(setInfo.get(ui.set).misc).flat().find(x => x.id === as.dataset.addset); if (b) { sc = { step: 'camera', dex: null, back: location.hash }; addTcg(b); } }
+      if (t.closest('[data-pdbackup]')) downloadBackup();
       const mf = t.closest('[data-manualfor]'); if (mf) { sc = { step: 'camera', dex: +mf.dataset.manualfor, back: '#/pokedex/mon/' + mf.dataset.manualfor }; addOwn(); }
       const ff = t.closest('[data-findfor]'); if (ff) { sc = { step: 'camera', back: '#/pokedex/mon/' + ff.dataset.findfor }; openPick(+ff.dataset.findfor, { num: '', total: null }, true); ctx.go('#/pokedex/scan'); }
     };
