@@ -1,24 +1,26 @@
-# Pokédex daily backup
+# Pokédex daily backup to Google Drive
 
-A GitHub Actions job that runs every day at **2:43 am India time**, reads your Pokédex cards from
-Firestore (`users/{uid}/pokedex/*`) and saves them as JSON files in a **private** GitHub repository:
+A small Google Apps Script that runs in your own Google account every day between **2 and 3 am India time**.
+It reads your Pokédex cards from Firebase (`users/{uid}/pokedex/*`) and saves them in Google Drive:
 
 ```
-pokedex/<uid>/2026-12-26.json   one file per day (the last 60 days stay in the folder; older ones remain in git history)
-pokedex/<uid>/latest.json       the newest backup (never replaced by an empty one)
+My Drive / Life Bot backups / Pokédex / pokedex-2026-12-26.json   one per day, the last 60 are kept
+My Drive / Life Bot backups / Pokédex / pokedex-latest.json       the newest (an empty export never replaces it)
 ```
 
-It also writes `users/{uid}/backupInfo/pokedex`, so the app shows "Daily backup: today 2:43 am" under My cards.
+It also writes `users/{uid}/backupInfo/pokedex`, so the app shows "Daily backup: today 2:45 am" under My cards.
 Restore any file in Life Bot with **Settings → Restore**: it adds back every card in the file and removes nothing.
+If a run ever fails, Google emails you.
 
-## Setup (once)
-1. Create a **private** repository, e.g. `life-bot-backups`.
-2. Create a key for a restricted service account:
-   Google Cloud console → your Firebase project → IAM & Admin → Service accounts → **Create service account**
-   (name: `pokedex-backup`, role: **Cloud Datastore User**) → open it → Keys → Add key → **JSON**.
-3. In the private repo: Settings → Secrets and variables → Actions → **New repository secret**,
-   name `FIREBASE_SERVICE_ACCOUNT`, value: the whole JSON key file. Then delete the key file from your device.
-4. Copy `backup.mjs` and `.github/workflows/pokedex-backup.yml` into the private repo.
-5. Actions tab → *Pokédex daily backup* → **Run workflow** to make the first backup now.
+## Setup (once, about 5 minutes; easiest on a computer)
+Use the Google account that owns the Firebase project `life-bot-c0c13`.
+1. Go to script.google.com → **New project**, and name it `Life Bot backup`.
+2. Replace everything in `Code.gs` with the contents of [Code.gs](Code.gs).
+3. Project settings (gear) → tick **Show "appsscript.json" manifest file in editor**. Open `appsscript.json`
+   and replace its contents with [appsscript.json](appsscript.json). Save.
+4. Back in `Code.gs`, choose the function **setup** in the toolbar and press **Run**.
+   Allow access when asked. Because this is your own script, Google says it isn't verified:
+   choose **Advanced → Go to Life Bot backup** and **Allow**.
+5. Open Google Drive: the first backup is in `Life Bot backups / Pokédex`. From now on it runs every night.
 
-Never put the key or the backup files in the public `life-bot` repository.
+To take a backup at any time, run **backup**. To stop, delete the trigger under Triggers (clock icon).

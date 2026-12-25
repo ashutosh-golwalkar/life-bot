@@ -67,6 +67,7 @@ When you're signed in with Google (Settings → Sharing), your Pokédex cards ar
 at `users/{you}/pokedex/{card}`, private to you, and kept in sync on every phone you sign in on. Signed out, they stay on the phone only.
 This needs the rule `match /users/{userId}/{appId}/{itemId}` from `firestore.rules`, so after updating, paste the file into
 Firebase console → Firestore Database → Rules → Publish. Deleting Pokédex data in Settings also deletes the online copy.
+A daily backup to Google Drive is set up with the Apps Script in `tools/pokedex-backup` (see its README).
 
 ## Pokédex: how scanning works
 - **Scan** opens the back camera. Line the card up in the frame and tap the button (or upload a photo).
