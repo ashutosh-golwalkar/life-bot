@@ -4,7 +4,7 @@ import { openStore, scoped, dumpAll, replaceAll, removeApp, storeMode, isPersist
 import { $, esc, toast, sheet, today, initials } from './ui.js';
 import * as cloud from './cloud.js';
 
-const VERSION = '2.11.0';
+const VERSION = '2.11.1';
 const main = $('#main'), tabsEl = $('#tabs'), drawer = $('#drawer');
 const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -105,12 +105,14 @@ function renderHome() {
   }).join('');
   main.innerHTML = `
     <section class="hello"><p>${esc(date)}</p><h2>${greet}</h2></section>
+    ${storeMode() !== 'idb' && 'indexedDB' in window ? `<div class="banner warn" id="dbWarn"><span><b>Your saved data may not be showing.</b><br>Life Bot couldn’t open its database on this phone. Close Life Bot completely, then open it again. Don’t add anything until your data is back, and don’t clear the app’s storage.</span><button class="btn" id="dbRetry">Try again</button></div>` : ''}
     <div class="cards">${cards}</div>
     <div class="banner" id="installBanner" ${deferredInstall ? '' : 'hidden'}><span>Install Life Bot for one-tap access and offline use.</span><button class="lnk" id="installBtn">Install app</button></div>
     <div class="soon">More apps will show up here and in the menu as they're added.</div>`;
   main.onclick = e => {
     const q = e.target.closest('[data-href]'); if (q) { e.preventDefault(); go(q.dataset.href); return; }
     if (e.target.closest('#installBtn')) install();
+    if (e.target.closest('#dbRetry')) location.reload();
   };
 }
 async function install() {

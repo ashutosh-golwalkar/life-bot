@@ -30,7 +30,12 @@ function idbDo(fn) {
 
 export async function openStore() {
   try {
-    db = await idbOpen();
+    // The database can fail to open for a moment at start-up (phone busy or low on space): try a few times
+    // before falling back, because the fallback storage is empty and would hide everything saved so far.
+    for (let i = 0; ; i++) {
+      try { db = await idbOpen(); break; }
+      catch (e) { if (i >= 3) throw e; await new Promise(r => setTimeout(r, 400 * (i + 1))); }
+    }
     for (const [k, v] of await idbAll()) cache.set(k, v);
     mode = 'idb';
   } catch (e) {
