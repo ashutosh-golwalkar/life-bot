@@ -19,5 +19,6 @@
 import spare from './spare/index.js';
 import pokedex from './pokedex/index.js';
 import content from './content/index.js';
+import quest from './quest/index.js';
 
-export default [spare, pokedex, content];
+export default [spare, pokedex, content, quest];
