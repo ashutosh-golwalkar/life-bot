@@ -324,6 +324,19 @@ export async function tcgFind(text) {
   const list = await getJSON(TCG + '/cards?name=' + encodeURIComponent(text.trim()));
   return Array.isArray(list) ? list : [];
 }
+// Exchange rates for showing prices in rupees (free, daily, from the European Central Bank via frankfurter.dev).
+export async function fxRates(store) {
+  const c = store.get('fx');
+  if (c?.at && Date.now() - c.at < 864e5) return c;
+  try {
+    const r = await getJSON('https://api.frankfurter.dev/v1/latest?base=USD&symbols=INR,EUR');
+    const inr = r?.rates?.INR, eur = r?.rates?.EUR;
+    if (!inr || !eur) throw new Error('no rates');
+    const fx = { at: Date.now(), day: r.date, usd: inr, eur: inr / eur };
+    store.set('fx', fx);
+    return fx;
+  } catch (e) { return c || null; }
+}
 export const tcgCard = id => getJSON(TCG + '/cards/' + encodeURIComponent(id));
 export const setIdOf = c => c.set?.id || (c.localId && c.id.endsWith('-' + c.localId) ? c.id.slice(0, -c.localId.length - 1) : c.id.replace(/-[^-]*$/, ''));
 export const img = (base, q = 'low') => base ? base + '/' + q + '.webp' : '';

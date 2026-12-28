@@ -181,3 +181,12 @@
 .pd-mbig{display:grid;place-items:center;width:120px;height:120px;margin:4px auto 8px;border-radius:60px;background:rgb(255 255 255/.16)}
 .pd-mbig svg{width:64px;height:64px;color:#fff}
 .pd-missing img,.pd-missing .pd-noimg{filter:grayscale(1);opacity:.45}
+.pd-price{color:#2c8a5a!important;font-weight:600}
+.pd-value{margin:10px 0 0;font-weight:600;font-size:15px}
+.pd-hero .pd-value:empty{display:none}
+.pd-pricebox{margin:0 0 12px;padding:12px 14px;border-radius:14px;background:color-mix(in srgb,#2c9a6a 10%,var(--card))}
+.pd-pbig{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.pd-pbig small{width:100%;color:var(--mute);font-size:13px}
+.pd-pbig b{font-family:var(--serif);font-weight:400;font-size:30px;color:#1f7a4d}
+.pd-pbig span{color:var(--mute);font-size:14px}
+.pd-worth{margin:-2px 0 8px;color:var(--mute)}.pd-worth b{color:#1f7a4d;font-size:17px}

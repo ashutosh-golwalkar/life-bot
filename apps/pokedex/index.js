@@ -35,7 +35,7 @@ let TOK = 0; // bumped whenever a scan step starts, so late results from an old 
 let S, ctx, DEX = null, IDX = null, dexP = null, hooked = false;
 const ui = { f: 'all', gen: 0, type: '', set: '', dsort: 'num', fOpen: false, q: '', sort: 'recent', cq: '' };
 const DSORT = { num: 'Dex number', name: 'Name A–Z', cards: 'Most cards', recent: 'Newest' };
-const CSORT = { recent: 'Recently added', dex: 'Pokédex order', set: 'By set' };
+const CSORT = { recent: 'Recently added', value: 'Most valuable', dex: 'Pokédex order', set: 'By set' };
 let sc = { step: 'camera' }; // scanner state
 const blank = () => ({ v: 1, cards: [], gone: {} });
 
@@ -177,12 +177,78 @@ const numText = c => c.num ? c.num + (c.total ? '/' + String(c.total).padStart(S
 const noPic = (name, dex) => `<span class="pd-noimg">${dex ? `<i style="background-image:url('${art(dex)}')"></i>` : ''}<b>${esc(name)}</b><small>No picture in the card database</small></span>`;
 const pic = (src, name, dex, lazy = true) => src ? `<img class="pd-cimg" src="${esc(src)}" alt="" ${lazy ? 'loading="lazy"' : ''} data-name="${esc(name)}" data-dex="${dex || ''}">` : noPic(name, dex);
 const cardSub = c => [c.set, numText(c)].filter(Boolean).join(' · ');
+// ---------- prices ----------
+// Market prices come with each card in the card database (TCGdex): TCGplayer (US dollars, per finish) and
+// Cardmarket (euros). They're kept in the store under 'prices' and refreshed at most once a day.
+const PFIN = { normal: 'normal', holo: 'holofoil', reverse: 'reverse-holofoil', firstEdition: '1st-edition-holofoil' };
+const prices = () => ctx.store.get('prices') || {};
+let FX = null, pq = null, pDone = 0, pTotal = 0;
+function trimPricing(p) {
+  if (!p) return null;
+  const out = {};
+  if (p.tcgplayer) { out.tp = { at: p.tcgplayer.updated }; for (const [k, v] of Object.entries(p.tcgplayer)) if (v && typeof v === 'object' && (v.marketPrice || v.midPrice)) out.tp[k] = v.marketPrice || v.midPrice; }
+  if (p.cardmarket) { const m = p.cardmarket; out.cm = { at: m.updated, trend: m.trend || m.avg30 || m.avg || null, holo: m['trend-holo'] || m['avg30-holo'] || m['avg-holo'] || null }; }
+  return out;
+}
+// { amt, cur, src } for one copy in its finish, or null
+function pick(pr, finish) {
+  if (!pr) return null;
+  const tp = pr.tp || {}, cm = pr.cm;
+  let v = tp[PFIN[finish] || 'normal'] || (finish === 'firstEdition' && tp['1st-edition-normal']);
+  if (v) return { amt: v, cur: 'USD', src: 'TCGplayer' };
+  const c = cm && (finish === 'reverse' ? cm.holo : cm.trend);
+  if (c) return { amt: c, cur: 'EUR', src: 'Cardmarket' };
+  for (const [k, x] of Object.entries(tp)) if (k !== 'at' && x) return { amt: x, cur: 'USD', src: 'TCGplayer' }; // finish recorded differently
+  return null;
+}
+const toINR = p => (p && FX ? p.amt * (p.cur === 'USD' ? FX.usd : FX.eur) : null);
+const priceOf = c => (c.tcg ? pick(prices()[c.tcg], c.finish) : null);
+const inrOf = c => toINR(priceOf(c));
+function money(p) {
+  if (!p) return '';
+  const inr = toINR(p);
+  if (inr != null) return '₹' + (inr < 10 ? inr.toFixed(1).replace(/\.0$/, '') : Math.round(inr).toLocaleString('en-IN'));
+  return (p.cur === 'USD' ? '$' : '€') + p.amt.toFixed(2);
+}
+const priceTag = c => c.tcg ? `<small class="pd-price" data-price="${esc(c.id)}">${money(priceOf(c)) ? '≈ ' + money(priceOf(c)) : ''}</small>` : '';
+function collectionValue(list = S.cards) {
+  let v = 0, priced = 0, n = 0;
+  for (const c of list) if (c.tcg) { n++; const x = inrOf(c); if (x != null) { v += x * c.qty; priced++; } }
+  return { v, priced, n };
+}
+const valueText = list => { const { v, priced, n } = collectionValue(list); return n ? (priced ? `Worth about ₹${Math.round(v).toLocaleString('en-IN')}${priced < n ? ` (${priced} of ${n} cards priced)` : ''}` : (pq ? 'Getting prices…' : '')) : ''; };
+// Fetch prices that are missing or older than a day, a few at a time, updating the screen as they arrive.
+async function refreshPrices() {
+  if (pq || navigator.onLine === false) return;
+  FX = await scan.fxRates(ctx.store);
+  const P = prices(), ids = [...new Set(S.cards.filter(c => c.tcg).map(c => c.tcg))].filter(id => !P[id] || Date.now() - P[id].at > 864e5);
+  if (!ids.length) { updatePrices(); return; }
+  pq = ids.slice(); pDone = 0; pTotal = ids.length;
+  const batch = {};
+  const flush = () => { const all = { ...prices(), ...batch }; for (const k in batch) delete batch[k]; ctx.store.set('prices', all); updatePrices(); };
+  const worker = async () => {
+    while (pq?.length) {
+      const id = pq.shift();
+      try { const full = await scan.tcgCard(id); batch[id] = { at: Date.now(), ...trimPricing(full.pricing) }; }
+      catch (e) { if (String(e.message).includes('404')) batch[id] = { at: Date.now() }; }
+      pDone++; if (pDone % 15 === 0) flush();
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  pq = null; flush();
+}
+function updatePrices() {
+  for (const el of document.querySelectorAll('[data-price]')) { const c = S.cards.find(x => x.id === el.dataset.price); const m = c && money(priceOf(c)); el.textContent = m ? '≈ ' + m : ''; }
+  const v = document.getElementById('pdValue'); if (v) v.textContent = pq ? `Getting prices… ${pDone} of ${pTotal}` : valueText(v.dataset.mon ? cardsOf(+v.dataset.mon) : S.cards);
+}
+
 function cardTile(c, showMon) {
   const src = cardImg(c);
   return `<button class="pd-card" data-card="${esc(c.id)}">
     ${pic(src, c.name, c.dex[0])}
     ${c.qty > 1 ? `<span class="pd-cq">×${c.qty}</span>` : '<span class="pd-cq" hidden></span>'}
     <b>${esc(showMon ? c.name : c.set || c.name)}</b><small>${esc(showMon ? cardSub(c) : [numText(c), c.finish && c.finish !== 'normal' ? FINISH[c.finish] : ''].filter(Boolean).join(' · '))}</small>
+    ${priceTag(c)}
   </button>`;
 }
 
@@ -347,7 +413,7 @@ function vMon() {
       <div class="row"><span>Abilities</span><span class="pd-r">${abil}</span></div>
       <div class="row"><span>Region</span><span>${esc(GENS[p.gen])} · Gen ${ROMAN[p.gen]}</span></div>
     </div>
-    <div class="sec"><h2>Your cards</h2><p class="sub">${n ? `${n} card${n > 1 ? 's' : ''}${cards.length !== n ? ` · ${cards.length} different` : ''}` : `You don’t have a ${esc(p.n)} card yet.`}</p></div>
+    <div class="sec"><h2>Your cards</h2><p class="sub">${n ? `${n} card${n > 1 ? 's' : ''}${cards.length !== n ? ` · ${cards.length} different` : ''}` : `You don’t have a ${esc(p.n)} card yet.`}</p>${n ? `<p class="sub" id="pdValue" data-mon="${id}">${valueText(cards)}</p>` : ''}</div>
     ${cards.length ? `<div class="pd-cards">${cards.map(c => cardTile(c)).join('')}</div>` : ''}
     <div class="acts pad"><a class="btn" href="#/pokedex/scan" data-scanfor="${id}">Scan a card</a><button class="btn ghost" data-findfor="${id}">Find by name</button></div>
     <div class="acts pad" style="margin-top:2px"><button class="lnk" data-manualfor="${id}">Card not in the database? Add it manually</button></div>
@@ -394,7 +460,10 @@ function vCards() {
   if (!S.cards.length) return `<section class="pd-hero"><p>Your cards</p><div class="big">0</div><div class="meta"><span>Scan a card to add it to your Pokédex</span></div></section>${syncRow()}
     <div class="empty">No cards yet.<br><br><a class="btn" href="#/pokedex/scan">Scan your first card</a></div>`;
   let list = [...S.cards], body = '';
-  if (ui.sort === 'recent') { list.sort((a, b) => b.added - a.added); body = `<div class="pd-cards">${list.map(c => cardTile(c, true)).join('')}</div>`; }
+  if (ui.sort === 'recent' || ui.sort === 'value') {
+    if (ui.sort === 'value') list.sort((a, b) => ((inrOf(b) ?? -1) * b.qty) - ((inrOf(a) ?? -1) * a.qty) || b.added - a.added); else list.sort((a, b) => b.added - a.added);
+    body = `<div class="pd-cards">${list.map(c => cardTile(c, true)).join('')}</div>`;
+  }
   else {
     const key = ui.sort === 'dex' ? c => (c.dex.length ? Math.min(...c.dex) : 1e6 + (catOf(c) === 'energy' ? 1 : 0)) : c => c.set || 'Other';
     const groups = new Map();
@@ -403,7 +472,8 @@ function vCards() {
     body = ks.map(k => `<section class="pd-grp"><h3>${ui.sort === 'dex' ? (k >= 1e6 ? `<a href="#/pokedex/misc/${k > 1e6 ? 'energy' : 'trainer'}">${k > 1e6 ? 'Energy cards' : 'Trainer cards'}</a>` : `<a href="#/pokedex/mon/${k}">${no4(k)} ${esc(mon(k)?.n || '')}</a>`) : esc(k)}</h3><div class="pd-cards">${groups.get(k).sort((a, b) => String(a.num).localeCompare(String(b.num), undefined, { numeric: true })).map(c => cardTile(c, true)).join('')}</div></section>`).join('');
   }
   return `<section class="pd-hero"><p>Your cards</p><div class="big num">${fmt(total)}</div>
-      <div class="meta"><span>${fmt(S.cards.length)} different</span><span>${fmt(mons)} Pokémon caught</span></div></section>${syncRow()}
+      <div class="meta"><span>${fmt(S.cards.length)} different</span><span>${fmt(mons)} Pokémon caught</span></div>
+      <p class="pd-value" id="pdValue">${valueText()}</p></section>${syncRow()}
     <div class="pd-tools"><input class="fld" type="search" id="pdCQ" placeholder="Search cards or sets" value="${esc(ui.cq)}" autocomplete="off">
       <div class="pd-ddrow"><label class="pd-dd">${ISORT}<select id="pdCSort" aria-label="Sort">${Object.entries(CSORT).map(([k, v]) => `<option value="${k}" ${ui.sort === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div></div>
     <div id="pdCList">${body}</div><div class="empty" id="pdNone" hidden>No cards match that search.</div>
@@ -422,14 +492,25 @@ function filterCards(el) {
 }
 
 // ---------- card sheet ----------
+function priceBox(c) {
+  const pr = prices()[c.tcg], p = pick(pr, c.finish);
+  if (!pr) return '<p class="sub">Getting the market price…</p>';
+  if (!p) return '<p class="sub">No market price for this card yet.</p>';
+  const when = d => d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '';
+  const tp = pr.tp?.[PFIN[c.finish]], cm = c.finish === 'reverse' ? pr.cm?.holo : pr.cm?.trend;
+  return `<div class="pd-pbig"><small>Market price${c.finish && c.finish !== 'normal' ? ' · ' + FINISH[c.finish] : ''}</small><b>${money(p)}</b>${c.qty > 1 && toINR(p) != null ? `<span>${c.qty} copies ≈ ₹${Math.round(toINR(p) * c.qty).toLocaleString('en-IN')}</span>` : ''}</div>
+    <p class="note" style="margin:6px 0 0">${[tp ? `TCGplayer (US) $${tp.toFixed(2)}` : '', cm ? `Cardmarket (EU) €${cm.toFixed(2)}` : ''].filter(Boolean).join(' · ')}${(pr.tp?.at || pr.cm?.at) ? ' · updated ' + when(pr.tp?.at || pr.cm?.at) : ''}. Estimates converted to rupees; prices in India can differ.</p>`;
+}
 function cardSheet(id) {
   const c = S.cards.find(x => x.id === id); if (!c) return;
+  if (c.tcg && !prices()[c.tcg]) refreshPrices().then(() => { const b = document.getElementById('cPrice'); if (b) b.innerHTML = priceBox(c); });
   const big = cardImg(c, 'high');
   const rows = [['Set', c.set], ['Number', numText(c)], ['Rarity', c.rarity], ['Finish', FINISH[c.finish]], ['Pokédex', c.dex.length ? c.dex.map(d => no4(d) + ' ' + (mon(d)?.n || '')).join(', ') : MISC[catOf(c)].one], ['Added', new Date(c.added).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })]].filter(r => r[1]);
   const onMon = ctx.route.view === 'mon';
   ctx.sheet.open(`<div class="pd-sheetcard">${pic(big, c.name, c.dex[0], false)}</div>
     ${!c.img ? `<div class="acts" style="margin:-4px 0 10px"><label class="btn ghost">${c.photo ? 'Change photo' : 'Add your photo'}<input type="file" accept="image/*" id="cPhoto" hidden></label></div>` : ''}
     <h3>${esc(c.name)}</h3>
+    ${c.tcg ? `<div class="pd-pricebox" id="cPrice">${priceBox(c)}</div>` : ''}
     <div class="rows" style="margin:0">${rows.map(([a, b]) => `<div class="row"><span>${esc(a)}</span><span>${esc(b)}</span></div>`).join('')}
       <div class="row"><span>Copies</span><span class="pd-step"><button type="button" class="ib" data-q="-1" aria-label="One fewer">−</button><b class="num" id="cQty">${c.qty}</b><button type="button" class="ib" data-q="1" aria-label="One more">+</button></span></div></div>
     ${!onMon ? `<div class="chips" style="margin-top:14px">${c.dex.length ? c.dex.map(d => `<a class="chip pd-chipl" href="#/pokedex/mon/${d}">See ${esc(mon(d)?.n || no4(d))} in the Pokédex</a>`).join('') : ctx.route.view !== 'misc' ? `<a class="chip pd-chipl" href="#/pokedex/misc/${catOf(c)}">See all ${MISC[catOf(c)].title.toLowerCase()}</a>` : ''}</div>` : ''}
@@ -444,6 +525,7 @@ function cardSheet(id) {
       if (q) {
         c.qty = Math.max(1, c.qty + +q.dataset.q); save();
         p.querySelector('#cQty').textContent = c.qty;
+        const pb = p.querySelector('#cPrice'); if (pb) pb.innerHTML = priceBox(c);
         document.querySelectorAll(`[data-card="${CSS.escape(c.id)}"] .pd-cq`).forEach(b => { b.hidden = c.qty < 2; b.textContent = '×' + c.qty; });
       }
       if (e.target.closest('#cDone')) { ctx.sheet.close(); ctx.refresh(); }
@@ -703,9 +785,12 @@ async function addTcg(brief) {
     const fcat = String(full?.category || '').toLowerCase();
     const cat = dex.length ? undefined : fcat === 'energy' ? 'energy' : fcat === 'trainer' ? 'trainer' : brief.cat || guessCat(brief.name);
     const info = { ...base, rarity: full?.rarity || '', dex, cat, set: full?.set?.name || base.set, total: full?.set?.cardCount?.official || base.total };
+    if (full?.pricing) ctx.store.set('prices', { ...prices(), [brief.id]: { at: Date.now(), ...trimPricing(full.pricing) } });
+    const worth = full ? money(pick(prices()[brief.id], sc.finish || (full.variants?.holo && !full.variants?.normal ? 'holo' : 'normal'))) : '';
     ctx.sheet.open(`<div class="pd-sheetcard">${info.img ? pic(scan.img(info.img, 'high'), info.name, dex[0], false) : sc.canvas ? `<img src="${sc.shot}" alt="">` : noPic(info.name, dex[0])}</div>
       ${!info.img && sc.canvas ? '<p class="sub" style="text-align:center">No picture in the card database, so your scan will be used.</p>' : ''}
       <h3>${esc(info.name)}</h3><p class="sub">${esc([info.set, numText(info), info.rarity].filter(Boolean).join(' · '))}</p>
+      ${worth ? `<p class="pd-worth">Worth about <b>${worth}</b></p>` : ''}
       ${dex.length > 1 ? `<p class="sub">Counts for ${dex.map(d => esc(mon(d).n)).join(' and ')} in your Pokédex.</p>` : ''}
       ${cat ? `<p class="sub">Goes in Misc · ${MISC[cat].title}.</p>` : ''}
       ${full ? '' : '<p class="sub">Loading card details…</p>'}
@@ -870,7 +955,9 @@ export default {
       return;
     }
     if (view === 'scan') { el.innerHTML = vScan(); bindScan(el); return; }
+    if (view !== 'dex' && !FX) FX = ctx.store.get('fx') || null;
     el.innerHTML = { dex: vDex, mon: vMon, cards: vCards, misc: vMisc }[view]();
+    if (view === 'cards' || view === 'mon' || view === 'misc') refreshPrices();
     if (view === 'dex' && ui.q) filterDex(el);
     if (view === 'cards' && ui.cq) filterCards(el);
     el.onclick = e => {
