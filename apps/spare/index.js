@@ -456,6 +456,8 @@ export default {
   ],
   shareable: true,
 
+  backup: ['data'], // also saved to your Google account when signed in (core/sync.js)
+
   async init(c) {
     ctx = c;
     let d = ctx.store.get('data');

@@ -26,6 +26,7 @@ core/app.js         routing, side menu, home, settings, backup/restore
 core/store.js       storage (IndexedDB → localStorage → memory), namespaced per app
 core/ui.js          shared helpers: dates, money, toast, bottom sheets
 core/cloud.js       sign-in, teams, invites and shared items (Firebase)
+core/sync.js        online save: apps with `backup: ['data']` are also kept in the signed-in Google account (users/{uid}/{app}/{key})
 core/firebase-config.js  Firebase web config (null = sharing off)
 firestore.rules     security rules to paste into Firebase
 vendor/             pinned Firebase build
@@ -51,6 +52,7 @@ The app gets its own storage (`ctx.store.get/set`), and shows up in the side men
 - Sign in with Google in **Settings → Sharing**, then create a team or join one with an invite link.
 - Each expense, money-in entry and fixed expense can be **Only me** (stays on the phone) or **Shared with <team>**. The pre-selected choice is set in **Settings → Sharing → Default for new items**.
 - Spare's **Team** tab shows the team's shared spending: totals, who spent, categories, shared fixed costs.
+- Online save (core/sync.js): when signed in, each app's `backup` keys are saved to Firestore a moment after every change. A phone that has never synced (e.g. its storage was cleared) always takes the online copy, so an empty app can't overwrite saved data; its old local copy is kept under `<key>.beforeSync`. Big values are split across documents. The Pokédex keeps its own per-card sync.
 - The team owner chooses which apps are shared (`team.scope`). New apps set `shareable: true` and use `ctx.cloud`.
 
 ### One-time Firebase setup (free Spark plan)

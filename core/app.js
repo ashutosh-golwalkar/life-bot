@@ -3,8 +3,9 @@ import apps from '../apps/registry.js';
 import { openStore, scoped, dumpAll, replaceAll, removeApp, storeMode, isPersisted } from './store.js';
 import { $, esc, toast, sheet, today, initials } from './ui.js';
 import * as cloud from './cloud.js';
+import * as sync from './sync.js';
 
-const VERSION = '2.15.0';
+const VERSION = '2.16.0';
 const main = $('#main'), tabsEl = $('#tabs'), drawer = $('#drawer');
 const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -29,7 +30,7 @@ function parse() {
 const ctxs = new Map();
 function ctxFor(app) {
   if (!ctxs.has(app.id)) ctxs.set(app.id, {
-    store: scoped(app.id), toast, sheet, go, cloud,
+    store: sync.wrap(app, scoped(app.id)), toast, sheet, go, cloud,
     refresh: () => render(true),
     get route() { return route; },
   });
@@ -106,6 +107,7 @@ function renderHome() {
   main.innerHTML = `
     <section class="hello"><p>${esc(date)}</p><h2>${greet}</h2></section>
     ${storeMode() !== 'idb' && 'indexedDB' in window ? `<div class="banner warn" id="dbWarn"><span><b>Your saved data may not be showing.</b><br>Life Bot couldn’t open its database on this phone. Close Life Bot completely, then open it again. Don’t add anything until your data is back, and don’t clear the app’s storage.</span><button class="btn" id="dbRetry">Try again</button></div>` : ''}
+    ${saveBanner()}
     <div class="cards">${cards}</div>
     <div class="banner" id="installBanner" ${deferredInstall ? '' : 'hidden'}><span>Install Life Bot for one-tap access and offline use.</span><button class="lnk" id="installBtn">Install app</button></div>
     <div class="soon">More apps will show up here and in the menu as they're added.</div>`;
@@ -113,7 +115,24 @@ function renderHome() {
     const q = e.target.closest('[data-href]'); if (q) { e.preventDefault(); go(q.dataset.href); return; }
     if (e.target.closest('#installBtn')) install();
     if (e.target.closest('#dbRetry')) location.reload();
+    const sb = e.target.closest('#saveSign'); if (sb) { sb.disabled = true; cloud.signIn().catch(() => {}).finally(() => { if (sb.isConnected) sb.disabled = false; }); }
   };
+}
+// Until you're signed in, everything lives only on this phone: say so on Home.
+const saveBanner = () => cloud.state.configured && !cloud.state.user && !cloud.state.loading
+  ? `<div class="banner save"><span><b>Your data is only on this phone.</b><br>Sign in with Google to save a copy in your account. If this phone’s data is ever cleared, it comes back by itself.</span><button class="btn" id="saveSign">Sign in with Google</button></div>${cloud.state.error ? `<p class="note neg">${esc(cloud.state.error)}</p>` : ''}` : '';
+function saveStatusHTML() {
+  if (!cloud.state.configured) return '';
+  const when = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); };
+  const line = a => {
+    if (a.id === 'pokedex') return 'Saved card by card';
+    const i = sync.info[a.id] || {};
+    return { wait: 'Checking your account…', saving: 'Saving…', saved: 'Saved' + (i.at ? ' · ' + when(i.at) : ''), error: 'Couldn’t save yet. Trying again', off: 'Not saved' }[i.state] || '';
+  };
+  const list = apps.filter(a => sync.covers(a) || a.id === 'pokedex');
+  if (!cloud.state.user) return `<div class="set"><h3>Save to your Google account</h3><p>Off. Sign in with Google (under Sharing above) and every app’s data is also saved to your account, so it comes back if this phone’s data is cleared.</p></div>`;
+  return `<div class="set" id="saveSet"><h3>Save to your Google account</h3><p>On for ${esc(cloud.state.user.email || cloud.state.user.name)}. Changes are saved a moment after you make them; if this phone’s data is ever cleared, sign in again and everything comes back.</p>
+    <div>${list.map(a => `<div class="item" style="min-height:52px"><span class="dot">${a.icon}</span><span class="t"><b>${esc(a.name)}</b></span><small class="sv">${esc(line(a))}</small></div>`).join('')}</div></div>`;
 }
 async function install() {
   if (!deferredInstall) return;
@@ -165,7 +184,8 @@ async function renderSettings() {
   if (cloud.state.user && Date.now() - teamsAt > 15000) { teamsAt = Date.now(); cloud.refreshMyTeams(); }
   lastShare = sharingHTML();
   main.innerHTML = lastShare + `
-    <div class="sec"><h2>Your data</h2><p class="sub">Private data never leaves your phone unless you export it.</p></div>
+    <div class="sec"><h2>Your data</h2><p class="sub">Saved on this phone and, when you’re signed in, in your own Google account (only you can see it).</p></div>
+    ${saveStatusHTML()}
     <div class="set"><h3>Storage</h3><p id="stStatus">${esc(where)}</p></div>
     <div class="set"><h3>Backup</h3><p>One file with every app’s data. Keep it in Drive or email it to yourself, and restore it on any phone.</p>
       <div class="acts" style="margin-top:0"><button class="btn" id="bDown">Download file</button><button class="btn ghost" id="bCopy">Copy as text</button></div></div>
@@ -191,12 +211,12 @@ async function renderSettings() {
     // Apps can also keep a copy in the signed-in account (onlineCopy/deleteOnline); deleting an app's data removes that too.
     const online = apps.filter(a => a.onlineCopy?.());
     const delOnline = async list => { for (const a of list) { try { await a.deleteOnline(); } catch (err) { console.error(a.id, err); toast('Couldn’t delete ' + a.name + '’s online copy. Try again when you’re online.'); return false; } } return true; };
-    if (id === 'eraseBtn') guardedDelete('Erase all data?', 'Every app’s data will be deleted from this phone' + (online.length ? ', along with ' + online.map(a => a.name).join(' and ') + ' saved to your Google account' : '') + '. Download a backup first if you might want it back. Shared items in your team aren’t affected.', 'Erase everything', async () => { if (!(await delOnline(online))) return; await replaceAll({}); await initApps(); toast('All data erased'); go('#/'); });
-    if (b.dataset.delapp) { const a = apps.find(x => x.id === b.dataset.delapp); if (a) guardedDelete('Delete ' + a.name + ' data?', 'All of ' + a.name + '’s data on this phone will be deleted' + (a.onlineCopy?.() ? ', including the copy saved to your Google account' : '') + '. Other apps aren’t touched. Download a backup first if you might want it back.', 'Delete ' + a.name + ' data', async () => { if (a.onlineCopy?.() && !(await delOnline([a]))) return; await removeApp(a.id); try { await a.init(ctxFor(a)); } catch (err) { console.error(a.id, err); } toast(a.name + ' data deleted'); renderSettings(); }); }
+    if (id === 'eraseBtn') guardedDelete('Erase all data?', 'Every app’s data will be deleted from this phone' + (online.length ? ', along with ' + online.map(a => a.name).join(' and ') + ' saved to your Google account' : '') + '. Download a backup first if you might want it back. Shared items in your team aren’t affected.', 'Erase everything', async () => { if (!(await delOnline(online))) return; await replaceAll({}); apps.forEach(a => sync.covers(a) && sync.forget(a.id)); await initApps(); toast('All data erased'); go('#/'); });
+    if (b.dataset.delapp) { const a = apps.find(x => x.id === b.dataset.delapp); if (a) guardedDelete('Delete ' + a.name + ' data?', 'All of ' + a.name + '’s data on this phone will be deleted' + (a.onlineCopy?.() ? ', including the copy saved to your Google account' : '') + '. Other apps aren’t touched. Download a backup first if you might want it back.', 'Delete ' + a.name + ' data', async () => { if (a.onlineCopy?.() && !(await delOnline([a]))) return; await removeApp(a.id); sync.forget(a.id); try { await a.init(ctxFor(a)); } catch (err) { console.error(a.id, err); } toast(a.name + ' data deleted'); renderSettings(); }); }
     if (id === 'pwSet') setPasswordSheet(pw.has());
     // sharing
     if (id === 'cSign') busy(b, () => cloud.signIn());
-    if (id === 'cOut') sheet.confirm('Sign out?', 'Shared items stop syncing on this phone until you sign in again. Nothing is deleted.', 'Sign out', () => cloud.signOut());
+    if (id === 'cOut') sheet.confirm('Sign out?', 'Your data stops saving to your Google account and shared items stop syncing on this phone until you sign in again. Nothing is deleted.', 'Sign out', () => cloud.signOut());
     if (id === 'cShare') { const url = cloud.inviteLink(); try { if (navigator.share) await navigator.share({ title: 'Join ' + cloud.state.team.name + ' on Life Bot', text: 'Join my team "' + cloud.state.team.name + '" on Life Bot:', url }); else throw 0; } catch (err) { if (err?.name !== 'AbortError') copyLink(); } }
     if (id === 'cCopy') copyLink();
     if (id === 'cNew') sheet.confirm('Make a new invite link?', 'The current link stops working. People already in the team stay in.', 'New link', () => cloud.newInvite().then(() => toast('New invite link ready')));
@@ -296,10 +316,10 @@ async function download() {
 async function restoreText(t) {
   let obj; try { obj = JSON.parse(t); } catch (e) { return toast('That isn’t a backup file'); }
   if (obj?.app === 'life-bot' && obj.data) {
-    sheet.confirm('Restore this backup?', 'It replaces all Life Bot data on this phone.', 'Restore', async () => { await replaceAll(obj.data); await initApps(); toast('Backup restored'); go('#/'); });
+    sheet.confirm('Restore this backup?', 'It replaces all Life Bot data on this phone.', 'Restore', async () => { await replaceAll(obj.data); await initApps(); sync.restored(); toast('Backup restored'); go('#/'); });
     return;
   }
-  for (const a of apps) if (a.importLegacy?.(obj)) { await initApps(); toast(a.name + ' backup restored'); go('#/' + a.id); return; }
+  for (const a of apps) if (a.importLegacy?.(obj)) { await initApps(); sync.restored(); toast(a.name + ' backup restored'); go('#/' + a.id); return; }
   toast('That doesn’t look like a Life Bot backup');
 }
 
@@ -309,12 +329,24 @@ async function boot() {
   for (const a of apps) if (a.css) document.head.insertAdjacentHTML('beforeend', `<link rel="stylesheet" href="${esc(a.css)}">`);
   await openStore();
   await initApps();
+  // Apps with `backup` keys are also saved to the signed-in Google account (core/sync.js).
+  for (const a of apps) if (sync.covers(a)) { a.onlineCopy = () => sync.signedIn(); a.deleteOnline = () => sync.deleteOnline(a); }
+  sync.setup(apps, async (a, wasRestored) => {
+    try { await a.init(ctxFor(a)); } catch (e) { console.error(a.id, e); }
+    if (!sheet.isOpen && (route.app === a.id || !route.app)) render(true);
+    if (wasRestored) toast(a.name + ' data brought back from your Google account');
+  });
+  sync.onStatus(() => { if (route.app === 'settings' && !sheet.isOpen) { const el = $('#saveSet'); if (el) el.outerHTML = saveStatusHTML(); } });
   addEventListener('hashchange', () => render());
   // invite links look like ...?join=CODE
   const q = new URLSearchParams(location.search);
   if (q.get('join')) { sessionStorage.setItem('lifebot.join', q.get('join')); history.replaceState(null, '', location.pathname + '#/settings'); }
   if (cloud.state.configured && (cloud.wasSignedIn() || sessionStorage.getItem('lifebot.join'))) cloud.start().catch(() => {});
-  cloud.onChange(() => { if (route.app === 'settings' && !sheet.isOpen && sharingHTML() !== lastShare) render(true); });
+  let lastBanner = null;
+  cloud.onChange(() => {
+    if (route.app === 'settings' && !sheet.isOpen && sharingHTML() !== lastShare) render(true);
+    if (!route.app && !sheet.isOpen && saveBanner() !== lastBanner) { lastBanner = saveBanner(); render(true); }
+  });
   render();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     // When a new version takes over, reload once so the new code runs straight away.
