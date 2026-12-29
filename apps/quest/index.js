@@ -19,6 +19,9 @@ const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const XP = { easy: 10, medium: 20, hard: 30 };
 const XP_LABEL = { 10: 'Easy', 20: 'Medium', 30: 'Hard' };
 const BONUS = 25, REST_XP = 20;
+// A task you don't finish costs XP when its day ends: easy ones cost the most, since they're the easiest to do.
+const MISS = { 10: 2, 20: 1.5, 30: 1 };
+const missXP = xp => Math.round(xp * (MISS[xp] || 1));
 const workoutXP = stage => 40 + 5 * (stage + 1);
 const TITLES = [[1, 'Rookie'], [3, 'Explorer'], [5, 'Achiever'], [8, 'Warrior'], [12, 'Champion'], [16, 'Hero'], [20, 'Legend'], [30, 'Mythic']];
 const SUGGEST = ['Drink 8 glasses of water', 'Read 20 pages', 'Meditate 10 minutes', 'No phone for the first hour', 'Plan tomorrow', 'In bed by 11 pm', 'Eat a fruit', 'Journal for 5 minutes'];
@@ -56,7 +59,24 @@ function settle(d) {
   return '';
 }
 const dayXP = L => Object.values(L.t || {}).reduce((a, b) => a + b, 0) + (L.w?.xp || 0) + (L.b || 0);
-const totalXP = () => Object.values(S.log).reduce((a, L) => a + dayXP(L), 0);
+const lostXP = L => (L.miss || []).reduce((a, m) => a + m.xp, 0);
+// Day by day: what you earned minus what missed tasks cost. XP never drops below 0.
+const totalXP = () => Object.keys(S.log).sort().reduce((x, d) => Math.max(0, x + dayXP(S.log[d]) - lostXP(S.log[d])), 0);
+// When a day is over, record the tasks left undone and what they cost. Kept with the day, so editing or
+// deleting a task later doesn't change past days. Days before this feature existed are never charged.
+function closeDays() {
+  const t = today(), y = dateAdd(t, -1);
+  if (!S.closed) { S.closed = y; return; }
+  if (S.closed >= y) return;
+  const before = levelOf(totalXP()), hit = [];
+  for (let d = dateAdd(S.closed, 1); d <= y; d = dateAdd(d, 1)) {
+    const L = peek(d), miss = tasksFor(d).filter(k => L.t[k.id] == null).map(k => ({ id: k.id, name: k.name, xp: missXP(k.xp) }));
+    if (miss.length) { const D = day(d); D.miss = miss; if (D.tot == null) D.tot = status(d).total; hit.push(d); }
+  }
+  S.closed = y;
+  if (hit.length) S.notice = { days: hit, from: before };
+  save();
+}
 // A day counts towards the streak when at least 70% of it is done. Days with nothing planned don't break it,
 // and today only adds once it reaches 70% (until midnight it can't break the streak).
 function streak() {
@@ -103,20 +123,32 @@ function hero() {
       <div class="qs-lv"><b>${titleOf(L)}</b><small>${xp - a} / ${b - a} XP to level ${L + 1}</small><div class="qs-xpbar"><i style="width:${(xp - a) / (b - a) * 100}%"></i></div></div>
       <div class="qs-streak${st ? ' on' : ''}">${I.flame}<b class="num">${st}</b><small>day${st === 1 ? '' : 's'}</small></div></div>`;
 }
+function missBanner() {
+  const n = S.notice; if (!n) return '';
+  const miss = n.days.flatMap(d => (S.log[d]?.miss || []).map(m => ({ ...m, d })));
+  if (!miss.length) { delete S.notice; return ''; }
+  const lost = miss.reduce((a, m) => a + m.xp, 0), now = levelOf(totalXP()), one = n.days.length === 1;
+  const when = one ? (n.days[0] === dateAdd(today(), -1) ? 'yesterday' : 'on ' + dayLabel(n.days[0])) : `over ${n.days.length} days`;
+  const list = miss.slice(0, 6).map(m => `<li><span>${esc(m.name)}${one ? '' : ` <small>${dayLabel(m.d)}</small>`}</span><b>−${m.xp}</b></li>`).join('');
+  return `<div class="qs-miss"><div class="qs-misshd"><b>−${lost} XP</b><span>${miss.length} task${miss.length > 1 ? 's' : ''} missed ${when}${now < n.from ? ` · down to level ${now}` : ''}</span></div>
+    <ul>${list}${miss.length > 6 ? `<li><span>and ${miss.length - 6} more</span></li>` : ''}</ul>
+    <button class="btn ghost" data-missok="1">Got it, I’ll do better today</button></div>`;
+}
 function vToday() {
   const d = today(), s = status(d), L = peek(d), type = typeOf(d), tasks = tasksFor(d);
   const tr = type !== 'rest' ? trackOf(type) : null, stg = type !== 'rest' ? stageOf(type) : null;
   return hero() + `
       <div class="qs-day">${ring(s.pct, s.perfect)}<div><b>${s.total ? `${s.done} of ${s.total} done` : 'Nothing planned today'}</b>
-        <small>${s.perfect ? `Perfect day! +${BONUS} XP earned` : s.total ? `Finish everything for a +${BONUS} XP bonus` : 'Add daily tasks to start earning XP'}</small></div></div>
+        <small>${s.perfect ? `Perfect day! +${BONUS} XP earned` : s.total ? `Finish everything for a +${BONUS} XP bonus` : 'Add daily tasks to start earning XP'}</small>${!s.perfect && tasks.some(t => L.t[t.id] == null) ? `<small class="qs-risk">At midnight, unfinished tasks cost −${tasks.filter(t => L.t[t.id] == null).reduce((a, t) => a + missXP(t.xp), 0)} XP</small>` : ''}</div></div>
     </section>
+    ${missBanner()}
     <div class="sec"><h2>Today’s workout</h2><p class="sub">${dayLabel(d, { weekday: 'long' })}</p></div>
     <a class="qs-wcard${L.w ? ' done' : ''}" href="#/quest/ex" style="--tc:${TYPES[type].color}">
       <span class="qs-wico">${L.w ? I.check : I.ex}</span>
       <span class="t"><b>${TYPES[type].name}</b><small>${type === 'rest' ? (L.w ? `Stretched · +${REST_XP} XP` : 'Recovery day · optional gentle stretch') : L.w ? `Done · +${L.w.xp} XP` : `Stage ${tr.stage + 1}: ${esc(stg.name)} · about ${stg.min} min · +${workoutXP(tr.stage)} XP`}</small></span>
       <span class="qs-go">${L.w ? 'View' : type === 'rest' ? 'Open' : 'Start'}</span></a>
     <div class="sec"><h2>Daily tasks</h2><a class="lnk" href="#/quest/tasks">${S.tasks.length ? 'Edit' : 'Add'}</a></div>
-    ${tasks.length ? `<div class="qs-list">${tasks.map(t => { const on = L.t[t.id] != null; return `<button class="qs-task${on ? ' on' : ''}" data-tick="${esc(t.id)}" aria-pressed="${on}"><span class="qs-check">${on ? I.check : ''}</span><span class="t">${esc(t.name)}</span><span class="qs-xp">+${t.xp}</span></button>`; }).join('')}</div>`
+    ${tasks.length ? `<div class="qs-list">${tasks.map(t => { const on = L.t[t.id] != null; return `<button class="qs-task${on ? ' on' : ''}" data-tick="${esc(t.id)}" aria-pressed="${on}"><span class="qs-check">${on ? I.check : ''}</span><span class="t">${esc(t.name)}${on ? '' : `<small class="qs-cost">Miss it: −${missXP(t.xp)} XP</small>`}</span><span class="qs-xp">+${t.xp}</span></button>`; }).join('')}</div>`
       : `<div class="empty">${S.tasks.length ? 'No tasks for today.' : 'Add the things you want to do every day, and earn XP for each one.'}<br><br><a class="btn" href="#/quest/tasks">${S.tasks.length ? 'See your tasks' : 'Add daily tasks'}</a></div>`}`;
 }
 
@@ -194,7 +226,7 @@ const daysText = days => days.length === 7 ? 'Every day' : days.length === 5 && 
 function vTasks() {
   const used = new Set(S.tasks.map(t => t.name.toLowerCase()));
   const sugg = SUGGEST.filter(s => !used.has(s.toLowerCase()));
-  return `<div class="sec"><h2>Daily tasks</h2><p class="sub">${S.tasks.length ? `${S.tasks.length} task${S.tasks.length > 1 ? 's' : ''} · tap one to change it` : 'The things you want to do regularly. Each one earns XP when you tick it off.'}</p></div>
+  return `<div class="sec"><h2>Daily tasks</h2><p class="sub">${S.tasks.length ? `${S.tasks.length} task${S.tasks.length > 1 ? 's' : ''} · tap one to change it` : 'The things you want to do regularly. Each one earns XP when you tick it off.'}</p><p class="sub">Missed tasks cost XP at midnight: easy 2×, medium 1.5×, hard 1×.</p></div>
     ${S.tasks.length ? `<div class="qs-list">${S.tasks.map(t => `<button class="qs-trow" data-edit="${esc(t.id)}"><span class="t"><b>${esc(t.name)}</b><small>${daysText(t.days)}</small></span><span class="qs-xp">${XP_LABEL[t.xp] || ''} +${t.xp}</span></button>`).join('')}</div>` : ''}
     <div class="acts pad"><button class="btn" data-newtask="1">${I.plus} Add a task</button></div>
     ${sugg.length ? `<div class="sec"><h2>Ideas</h2><p class="sub">Tap to add as a daily task</p></div><div class="chips qs-sugg">${sugg.map(s => `<button class="chip" data-sugg="${esc(s)}">+ ${esc(s)}</button>`).join('')}</div>` : ''}`;
@@ -205,6 +237,7 @@ function taskSheet(id) {
   ctx.sheet.open(`<h3>${t ? 'Edit task' : 'New daily task'}</h3>
     <form id="qsF"><label class="lbl" for="qsN">Task</label><input class="fld" id="qsN" maxlength="80" required value="${esc(d.name)}" placeholder="e.g. Read 20 pages">
     <span class="lbl">How hard is it?</span><div class="chips" data-g="xp">${Object.entries(XP).map(([k, v]) => `<button type="button" class="chip" data-v="${v}" aria-pressed="${d.xp === v}">${XP_LABEL[v]} · +${v} XP</button>`).join('')}</div>
+    <p class="note" style="margin:6px 0 0">Not done by midnight: easy −${missXP(10)} XP (2×), medium −${missXP(20)} XP (1.5×), hard −${missXP(30)} XP.</p>
     <span class="lbl">Which days?</span><div class="chips qs-days" data-g="days">${WD.map((w, i) => `<button type="button" class="chip" data-day="${i}" aria-pressed="${d.days.includes(i)}">${w}</button>`).join('')}</div>
     <div class="acts">${t ? '<button type="button" class="btn danger" id="qsDel">Delete</button>' : '<button type="button" class="btn ghost" data-close>Cancel</button>'}<button class="btn">${t ? 'Save' : 'Add task'}</button></div></form>`, el => {
     el.onclick = e => {
@@ -239,8 +272,10 @@ function vProgress() {
   const logs = Object.values(S.log), workouts = logs.filter(x => x.w && x.w.type !== 'rest');
   const byType = Object.fromEntries(['home', 'walk', 'yoga', 'gym'].map(k => [k, workouts.filter(x => x.w.type === k).length]));
   const tasksDone = logs.reduce((a, x) => a + Object.keys(x.t || {}).length, 0), perfect = logs.filter(x => x.b).length;
+  const missed = logs.reduce((a, x) => a + (x.miss || []).length, 0), lost = logs.reduce((a, x) => a + lostXP(x), 0);
   return `<section class="qs-hero">${hero().replace('<section class="qs-hero">', '')}</section>
     <div class="qs-stats"><div><b class="num">${xp}</b><span>total XP</span></div><div><b class="num">${S.best}</b><span>best streak</span></div><div><b class="num">${perfect}</b><span>perfect days</span></div><div><b class="num">${tasksDone}</b><span>tasks done</span></div></div>
+    ${missed ? `<p class="note">${missed} task${missed > 1 ? 's' : ''} missed so far, costing ${lost} XP.</p>` : ''}
     <div class="sec"><h2>Last 5 weeks</h2><p class="sub">How much of each day you completed</p></div>
     <div class="qs-heat">${WD.map(w => `<span class="qs-wd">${w[0]}</span>`).join('')}${cells}</div>
     <div class="qs-legend"><span><i class="qs-hm z"></i>0%</span><span><i class="qs-hm m"></i>40%+</span><span><i class="qs-hm h"></i>70%+</span><span><i class="qs-hm p"></i>Perfect</span></div>
@@ -270,12 +305,15 @@ export default {
     S = d && Array.isArray(d.tasks) && d.log ? d : blank();
     S.ex ||= {}; S.swap ||= {}; if (!Array.isArray(S.week) || S.week.length !== 7) S.week = [...DEFAULT_WEEK];
     for (const k of Object.keys(S.swap)) if (k < dateAdd(today(), -7)) delete S.swap[k]; // old day swaps
+    closeDays();
   },
 
   render(view, el) {
+    closeDays(); // the app may have stayed open past midnight
     el.innerHTML = { today: vToday, ex: vEx, tasks: vTasks, progress: vProgress }[view]();
     el.onclick = e => {
       const t = e.target, d = today();
+      if (t.closest('[data-missok]')) { delete S.notice; save(); ctx.refresh(); return; }
       const tk = t.closest('[data-tick]');
       if (tk) {
         const task = S.tasks.find(x => x.id === tk.dataset.tick); if (!task) return;
@@ -320,7 +358,7 @@ export default {
       label: `Level ${L} · ${st}-day streak`,
       value: s.total ? `${s.done} / ${s.total} done` : 'Plan your day',
       sub: type === 'rest' ? 'Rest day' + (w ? ' · stretched' : '') : `${TYPES[type].name}: ${w ? 'done' : `stage ${trackOf(type).stage + 1}, about ${stageOf(type).min} min`}`,
-      note: s.perfect ? `Perfect day! +${BONUS} XP` : '',
+      note: s.perfect ? `Perfect day! +${BONUS} XP` : S.notice ? 'Missed tasks cost you XP' : '',
       meter: s.total ? s.done / s.total * 100 : 0,
       quick: [{ label: 'Today', href: '#/quest/today' }, { label: w || type === 'rest' ? 'Exercise' : 'Start workout', href: '#/quest/ex' }],
     };
