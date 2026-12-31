@@ -699,6 +699,18 @@ export default {
     const L = peek(d), st = status(d);
     return { mood: L.mood || 0, note: L.note || '', done: st.done, total: st.total, pct: st.total ? st.done / st.total : null, perfect: !!L.b, water: L.water || 0, sleep: L.sleep || 0, steps: L.steps || 0, workout: !!L.w, xp: dayXP(L) };
   },
+  // For the Life Bot calendar: workouts (done, or planned from today on) and dated to-dos in a month.
+  calItems(ym) {
+    if (!S) return [];
+    const out = [], t = today(), [y, m] = ym.split('-').map(Number), n = new Date(y, m, 0).getDate();
+    for (let i = 1; i <= n; i++) {
+      const d = `${ym}-${pad(i)}`, L = peek(d);
+      if (L.w) out.push({ date: d, kind: 'workout', title: L.w.type === 'quick' ? quickText(L) : L.w.type === 'rest' ? 'Stretched' : TYPES[L.w.type].name + ' workout', sub: 'Done · +' + L.w.xp + ' XP', href: '#/quest/ex', done: true });
+      else if (d >= t && typeOf(d) !== 'rest') out.push({ date: d, kind: 'workout', title: TYPES[typeOf(d)].name, sub: 'Planned workout · stage ' + (trackOf(typeOf(d)).stage + 1), href: '#/quest/ex' });
+    }
+    for (const x of S.todos || []) { const d = x.done || x.date; if (d?.startsWith(ym)) out.push({ date: d, kind: 'todo', title: x.text, sub: x.done ? 'Done' : '', href: '#/quest/today', done: !!x.done }); }
+    return out;
+  },
   taskList() { return S ? S.tasks.map(t => ({ id: t.id, name: t.name })) : []; },
   // How many times a daily task was ticked between two days (inclusive), for goals linked to it.
   taskCount(id, from, to = today()) { let n = 0; for (const [d, L] of Object.entries(S?.log || {})) if (d >= from && d <= to && L.t?.[id] != null) n++; return n; },

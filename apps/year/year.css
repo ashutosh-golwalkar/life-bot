@@ -81,3 +81,26 @@
 .yr-vi.lift{transform:scale(1.05);box-shadow:0 16px 36px rgb(0 0 0/.45);opacity:1!important;z-index:2}
 .yr-vi.over{box-shadow:0 0 0 3px var(--teal);opacity:1!important}
 .yr-vprev{display:block;width:100%;max-height:240px;object-fit:cover;border-radius:16px;margin-bottom:4px}
+
+/* calendar */
+.yr-ctoday{text-align:center;margin-top:-4px}
+.yr-cal{margin:6px 16px 0;padding:10px;border-radius:22px;background:var(--card);border:1px solid var(--rule)}
+[data-theme=pond] .yr-cal{background:linear-gradient(160deg,rgb(255 255 255/.07),rgb(255 255 255/.02));border-color:var(--edge)}
+.yr-cwd,.yr-cgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.yr-cwd span{text-align:center;font-size:11px;font-weight:600;color:var(--mute);padding:2px 0 6px}
+.yr-cc{display:grid;justify-items:center;align-content:start;gap:3px;min-height:48px;padding:6px 0 4px;border:0;border-radius:12px;background:none;color:inherit}
+.yr-cc b{font-weight:500;font-size:15px;width:28px;height:28px;display:grid;place-items:center;border-radius:50%}
+.yr-cc.past b{color:var(--mute)}
+.yr-cc.today b{background:var(--teal);color:var(--on-teal);font-weight:700}
+.yr-cc.sel{background:color-mix(in srgb,var(--teal) 14%,transparent)}
+.yr-cdots{display:flex;gap:3px;height:6px}
+.yr-cdots i{width:6px;height:6px;border-radius:50%}
+.yr-clegend{padding:10px 16px 0}
+.yr-clist{display:grid;gap:8px;padding:8px 16px 0}
+.yr-ci{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border-radius:16px;border:1px solid var(--rule);border-left:4px solid var(--ic);background:var(--card);text-align:left;color:inherit}
+[data-theme=pond] .yr-ci{border-color:var(--edge);border-left-color:var(--ic)}
+.yr-ci.done .t b{text-decoration:line-through;color:var(--mute)}
+.yr-ctime{flex:none;min-width:58px;font-size:12px;font-weight:700;color:var(--ic)}
+.yr-ci .t{flex:1;min-width:0}.yr-ci b{display:block;font-weight:600}
+.yr-ci small{display:inline-flex;align-items:center;gap:4px;color:var(--mute);font-size:13px}.yr-ci small svg{width:12px;height:12px}
+.yr-csrc{flex:none;font-size:11px;font-weight:600;color:var(--mute);padding:3px 8px;border-radius:8px;background:rgb(127 127 127/.12)}

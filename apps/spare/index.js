@@ -489,6 +489,11 @@ export default {
     if (view === 'insights') requestAnimationFrame(drawChart);
   },
 
+  calItems(ym) {
+    if (!S) return [];
+    const [y, m] = ym.split('-').map(Number), last = new Date(y, m, 0).getDate();
+    return S.fixed.filter(f => f.due).map(f => ({ date: `${ym}-${pad(Math.min(f.due, last))}`, kind: 'due', title: f.name, sub: money(f.amt) + ' due', href: '#/spare/fixed' }));
+  },
   monthStats(ym) { return S ? stats(ym) : null; }, // for the Year app's monthly review
 
   summary() {

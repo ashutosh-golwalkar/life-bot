@@ -15,17 +15,24 @@ const I = {
   left: svg('<path d="M15 6l-6 6 6 6"/>'), right: svg('<path d="M9 6l6 6-6 6"/>'),
   photo: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 8"/>'),
   quote: svg('<path d="M7 7h4v4c0 3-2 5-4 6M15 7h4v4c0 3-2 5-4 6"/>'),
+  cal: svg('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'),
+  repeat: svg('<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>'),
 };
+// Calendar: your own plans plus what other apps have on each day (read-only, tap to open there).
+const SRC = { plan: ['Plan', '#a9bcff'], post: ['Content', '#c77dde'], due: ['Spare', '#f6c445'], todo: ['To-do', '#7fc98c'], workout: ['Workout', '#7fc1cf'] };
+const REPEAT = { '': 'Doesn’t repeat', w: 'Every week', m: 'Every month', y: 'Every year' };
+const WDS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+const timeLabel = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return (h % 12 || 12) + (m ? ':' + pad(m) : '') + (h < 12 ? ' am' : ' pm'); };
 const MOOD = { 5: ['😄', 'Great', '#7fc98c'], 4: ['🙂', 'Good', '#b9dc7c'], 3: ['😐', 'Okay', '#f2cf5b'], 2: ['😕', 'Low', '#f2a25c'], 1: ['😣', 'Rough', '#e8736b'] };
 const COLORS = ['#7fc98c', '#a9bcff', '#f2a7bd', '#f6c445', '#7fc1cf', '#c9a2e8'];
 const QUOTE_BG = ['#24384a', '#3b2f4f', '#2c4a3a', '#4a3528', '#1f3f4a'];
 const PROMPTS = [['wins', 'Wins', 'What went well this month?'], ['drop', 'Let go', 'What will you stop or do less of?'], ['focus', 'Focus', 'One thing to focus on next month']];
 
 let S, V, ctx;
-const ui = { year: null, mode: 'mood' };
+const ui = { year: null, mode: 'mood', cym: null, cday: null };
 const save = () => ctx.store.set('data', S);
 const saveV = () => ctx.store.set('vision', V);
-const blank = () => ({ v: 1, words: {}, goals: [], reviews: {} });
+const blank = () => ({ v: 1, words: {}, goals: [], reviews: {}, plans: [] });
 const quest = () => ctx.app('quest');
 
 // Late in December you're planning next year, so show that one by default.
@@ -102,6 +109,79 @@ function wordSheet() {
     <div class="acts"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Save</button></div></form>`, el => {
     el.querySelector('#wW').focus();
     el.querySelector('#wF').onsubmit = e => { e.preventDefault(); const w = el.querySelector('#wW').value.trim(); if (w) S.words[y] = w; else delete S.words[y]; save(); ctx.sheet.close(); ctx.refresh(); };
+  });
+}
+
+// ---------- calendar ----------
+// Does a plan fall on day d? Repeats: weekly (same weekday), monthly (same date, or the month's last day),
+// yearly (same date; 29 Feb falls on 28 Feb in other years).
+function occurs(p, d) {
+  if (d < p.date) return false;
+  if (!p.repeat) return d === p.date;
+  const a = new Date(p.date + 'T00:00'), b = new Date(d + 'T00:00');
+  if (p.repeat === 'w') return a.getDay() === b.getDay();
+  const last = new Date(b.getFullYear(), b.getMonth() + 1, 0).getDate(), day = Math.min(a.getDate(), last);
+  if (p.repeat === 'm') return b.getDate() === day;
+  if (p.repeat === 'y') return b.getMonth() === a.getMonth() && b.getDate() === day;
+  return false;
+}
+function monthItems(ym) {
+  const n = new Date(+ym.slice(0, 4), +ym.slice(5), 0).getDate(), out = [];
+  for (let i = 1; i <= n; i++) { const d = `${ym}-${pad(i)}`; for (const p of S.plans) if (occurs(p, d)) out.push({ date: d, time: p.time, kind: 'plan', id: p.id, title: p.title, sub: [p.note, p.repeat ? REPEAT[p.repeat] : ''].filter(Boolean).join(' · '), color: p.color }); }
+  for (const id of ['content', 'spare', 'quest']) for (const it of ctx.app(id)?.calItems?.(ym) || []) out.push({ ...it, src: id });
+  return out;
+}
+const byTime = (a, b) => (a.kind === 'plan' ? 0 : 1) - (b.kind === 'plan' ? 0 : 1) || (a.time || '99').localeCompare(b.time || '99') || a.title.localeCompare(b.title);
+function vCal() {
+  const t = today(), ym = ui.cym || curYM(), sel = ui.cday && ui.cday.startsWith(ym) ? ui.cday : (t.startsWith(ym) ? t : ym + '-01');
+  const items = monthItems(ym), byDay = new Map();
+  for (const it of items) { if (!byDay.has(it.date)) byDay.set(it.date, []); byDay.get(it.date).push(it); }
+  const [y, m] = ym.split('-').map(Number), first = (new Date(y, m - 1, 1).getDay() + 6) % 7, n = new Date(y, m, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < first; i++) cells.push('<span></span>');
+  for (let i = 1; i <= n; i++) {
+    const d = `${ym}-${pad(i)}`, list = (byDay.get(d) || []).filter(x => x.kind !== 'workout');
+    const kinds = [...new Set(list.map(x => x.kind))].slice(0, 4);
+    cells.push(`<button class="yr-cc${d === t ? ' today' : ''}${d === sel ? ' sel' : ''}${d < t ? ' past' : ''}" data-cday="${d}"><b>${i}</b><span class="yr-cdots">${kinds.map(k => `<i style="background:${SRC[k][1]}"></i>`).join('')}</span></button>`);
+  }
+  const day = (byDay.get(sel) || []).sort(byTime);
+  const row = it => {
+    const c = it.color || SRC[it.kind][1], tm = timeLabel(it.time);
+    const attrs = it.kind === 'plan' ? `data-plan="${esc(it.id)}"` : it.kind === 'post' ? `data-post="${esc(it.id)}"` : `data-href="${esc(it.href || '')}"`;
+    return `<button class="yr-ci${it.done ? ' done' : ''}" ${attrs} style="--ic:${c}">${tm || it.kind === 'plan' ? `<span class="yr-ctime">${tm || 'All day'}</span>` : ''}<span class="t"><b>${esc(it.title)}</b>${it.sub ? `<small>${it.kind === 'plan' && S.plans.find(p => p.id === it.id)?.repeat ? I.repeat : ''}${esc(it.sub)}</small>` : ''}</span>${it.kind !== 'plan' ? `<span class="yr-csrc">${SRC[it.kind][0]}</span>` : ''}</button>`;
+  };
+  return `<div class="yr-nav"><button class="ib" data-cm="-1" aria-label="Previous month">${I.left}</button><b>${esc(ymLabel(ym))}</b><button class="ib" data-cm="1" aria-label="Next month">${I.right}</button></div>
+    ${ym !== curYM() ? '<div class="yr-ctoday"><button class="lnk" data-ctoday="1">Back to today</button></div>' : ''}
+    <div class="yr-cal"><div class="yr-cwd">${WDS.map(w => `<span>${w}</span>`).join('')}</div><div class="yr-cgrid">${cells.join('')}</div></div>
+    <div class="yr-legend yr-clegend">${['plan', 'post', 'due', 'todo'].map(k => `<span><i style="background:${SRC[k][1]}"></i>${SRC[k][0]}</span>`).join('')}</div>
+    <div class="sec yr-sechd"><div><h2>${esc(dayLabel(sel, { weekday: 'long', day: 'numeric', month: 'short' }))}</h2><p class="sub">${day.length ? `${day.length} thing${day.length > 1 ? 's' : ''}` : 'Nothing yet'}</p></div><button class="btn yr-add" data-newplan="${sel}">${I.plus} Plan</button></div>
+    ${day.length ? `<div class="yr-clist">${day.map(row).join('')}</div>` : `<p class="note">Tap + Plan to add something to this day. Posts from Content, due dates from Spare and Quest to-dos show up here too.</p>`}`;
+}
+function planSheet(id, date) {
+  const p = id ? S.plans.find(x => x.id === id) : null;
+  const d = p || { title: '', date: date || today(), time: '', repeat: '', note: '', color: SRC.plan[1] };
+  const cols = ['#a9bcff', '#7fc98c', '#f2a7bd', '#f6c445', '#7fc1cf', '#e8736b'];
+  ctx.sheet.open(`<h3>${p ? 'Edit plan' : 'New plan'}</h3><form id="pF">
+    <label class="lbl" for="pT">What</label><input class="fld" id="pT" maxlength="80" required value="${esc(d.title)}" placeholder="e.g. Dentist">
+    <div class="two"><div><label class="lbl" for="pD">Day</label><input class="fld" type="date" id="pD" required value="${esc(d.date)}"></div>
+      <div><label class="lbl" for="pH">Time (optional)</label><input class="fld" type="time" id="pH" value="${esc(d.time || '')}"></div></div>
+    <label class="lbl" for="pR">Repeat</label><select class="fld" id="pR">${Object.entries(REPEAT).map(([k, l]) => `<option value="${k}" ${d.repeat === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    ${p?.repeat ? '<p class="note" style="margin:6px 0 0">Changes apply to every repeat.</p>' : ''}
+    <label class="lbl" for="pN">Note (optional)</label><input class="fld" id="pN" maxlength="120" value="${esc(d.note || '')}">
+    <span class="lbl">Colour</span><div class="chips yr-colors">${cols.map(c => `<button type="button" class="chip" data-c="${c}" aria-pressed="${d.color === c}" style="--c:${c}" aria-label="Colour"></button>`).join('')}</div>
+    <div class="acts">${p ? '<button type="button" class="btn danger" id="pDel">Delete</button>' : '<button type="button" class="btn ghost" data-close>Cancel</button>'}<button class="btn">${p ? 'Save' : 'Add plan'}</button></div></form>`, el => {
+    el.onclick = e => {
+      const c = e.target.closest('[data-c]'); if (c) el.querySelectorAll('[data-c]').forEach(b => b.setAttribute('aria-pressed', b === c));
+      if (e.target.closest('#pDel')) { const i = S.plans.indexOf(p); S.plans.splice(i, 1); save(); ctx.sheet.close(); ctx.refresh(); ctx.toast(p.repeat ? 'Plan and its repeats deleted' : 'Plan deleted', () => { S.plans.splice(i, 0, p); save(); ctx.refresh(); }); }
+    };
+    el.querySelector('#pF').onsubmit = e => {
+      e.preventDefault();
+      const title = el.querySelector('#pT').value.trim(), date = el.querySelector('#pD').value; if (!title || !date) return;
+      const rec = { title, date, time: el.querySelector('#pH').value, repeat: el.querySelector('#pR').value, note: el.querySelector('#pN').value.trim(), color: el.querySelector('[data-c][aria-pressed=true]')?.dataset.c || cols[0] };
+      if (p) Object.assign(p, rec); else S.plans.push({ id: uid(), ...rec });
+      ui.cym = date.slice(0, 7); ui.cday = date;
+      save(); ctx.sheet.close(); ctx.refresh(); ctx.toast(p ? 'Plan saved' : 'Added to ' + dayLabel(date));
+    };
   });
 }
 
@@ -287,11 +367,12 @@ function bindBoard(el) {
 export default {
   id: 'year',
   name: 'Year',
-  desc: 'Goals, a dot for every day, monthly reset',
+  desc: 'Goals, calendar, a dot for every day',
   icon: I.app,
   css: 'apps/year/year.css',
   tabs: [
     { id: 'goals', label: 'Goals', icon: I.goals },
+    { id: 'cal', label: 'Calendar', icon: I.cal },
     { id: 'dots', label: 'Dots', icon: I.dots },
     { id: 'reset', label: 'Reset', icon: I.reset },
     { id: 'vision', label: 'Vision', icon: I.vision },
@@ -302,16 +383,23 @@ export default {
     ctx = c;
     const d = ctx.store.get('data');
     S = d && Array.isArray(d.goals) ? d : blank();
-    S.words ||= {}; S.reviews ||= {}; S.since ||= today();
+    S.words ||= {}; S.reviews ||= {}; S.plans ||= []; S.since ||= today();
     const v = ctx.store.get('vision');
     V = v && Array.isArray(v.items) ? v : { v: 1, items: [] };
   },
 
   render(view, el) {
-    el.innerHTML = { goals: vGoals, dots: vDots, reset: vReset, vision: vVision }[view]();
+    el.innerHTML = { goals: vGoals, cal: vCal, dots: vDots, reset: vReset, vision: vVision }[view]();
     if (view === 'vision') bindBoard(el);
     el.onclick = e => {
       const t = e.target;
+      const cm = t.closest('[data-cm]'); if (cm) { ui.cym = ymAdd(ui.cym || curYM(), +cm.dataset.cm); ui.cday = null; ctx.refresh(); return; }
+      if (t.closest('[data-ctoday]')) { ui.cym = null; ui.cday = null; ctx.refresh(); return; }
+      const cd = t.closest('[data-cday]'); if (cd) { ui.cday = cd.dataset.cday; ctx.refresh(); return; }
+      const np = t.closest('[data-newplan]'); if (np) { planSheet(null, np.dataset.newplan); return; }
+      const pl = t.closest('[data-plan]'); if (pl) { planSheet(pl.dataset.plan); return; }
+      const po = t.closest('[data-post]'); if (po) { ctx.app('content')?.openItem?.(po.dataset.post); return; }
+      const hr = t.closest('[data-href]'); if (hr && hr.dataset.href) { ctx.go(hr.dataset.href); return; }
       const yr = t.closest('[data-yr]'); if (yr) { ui.year = curYear() + +yr.dataset.yr; ctx.refresh(); return; }
       if (t.closest('[data-word]')) { wordSheet(); return; }
       if (t.closest('[data-newgoal]')) { goalSheet(); return; }
@@ -345,6 +433,7 @@ export default {
       value: gs.length ? `${o}%` : 'Plan your year',
       sub: gs.length ? `${gs.length} goal${gs.length > 1 ? 's' : ''} · ${gs.filter(g => goalPct(g) >= 1).length} done` : 'Goals, a word for the year and a vision board',
       meter: gs.length ? o : null,
+      note: (() => { const d = today(), p = S.plans.filter(x => occurs(x, d)).sort((a, b) => (a.time || '99').localeCompare(b.time || '99')); return p.length ? 'Today: ' + p.slice(0, 2).map(x => x.title + (x.time ? ' ' + timeLabel(x.time) : '')).join(', ') + (p.length > 2 ? ` +${p.length - 2}` : '') : ''; })(),
       quick: [{ label: gs.length ? 'Goals' : '+ Add a goal', href: '#/year/goals' }, { label: 'Year in dots', href: '#/year/dots' }],
     };
   },

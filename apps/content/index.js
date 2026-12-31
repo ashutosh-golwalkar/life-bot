@@ -219,6 +219,11 @@ export default {
     bind(el);
   },
 
+  calItems(ym) {
+    if (!S) return [];
+    return S.posts.filter(p => p.date?.startsWith(ym)).map(p => ({ date: p.date, time: p.time || '', kind: 'post', id: p.id, title: p.title || 'Untitled post', sub: `${PF[p.pf].short} ${PF[p.pf].formats[p.format] || ''} · ${ST[p.stage]?.label || p.stage}`, color: PF[p.pf].color, done: p.stage === 'posted' }));
+  },
+  openItem(id) { openPost(id); },
   monthPosted(ym) { return S ? S.posts.filter(p => p.stage === 'posted' && p.date?.startsWith(ym)).length : null; }, // for the Year app
 
   summary() {
