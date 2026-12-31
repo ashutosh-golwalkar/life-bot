@@ -130,3 +130,50 @@
 .qs-miss li{display:flex;justify-content:space-between;gap:10px;font-size:14px}
 .qs-miss li small{color:var(--mute)}.qs-miss li b{color:var(--red)}
 .qs-miss .btn{width:100%}
+
+/* Phase 1: filters, task streaks, to-dos, water, mood */
+.qs-filter{padding:0 16px 10px}
+.qs-tstreak{display:flex;align-items:center;gap:10px;margin-top:5px}
+.qs-fl{display:inline-flex;align-items:center;gap:3px;font-size:12px;font-weight:600;color:var(--mute)}
+.qs-fl svg{width:14px;height:14px}
+.qs-fl.on{color:#d9661f}.qs-fl.on svg{fill:color-mix(in srgb,#ffb347 45%,transparent)}
+.qs-7{display:inline-flex;gap:3px}
+.qs-7 i{width:7px;height:7px;border-radius:50%;background:var(--rule)}
+.qs-7 i.done{background:#2c9a6a}.qs-7 i.miss{background:color-mix(in srgb,var(--red) 55%,var(--rule))}
+.qs-7 i.off{background:none;border:1px dashed var(--rule)}.qs-7 i.today{background:none;border:1.5px solid #2c9a6a}
+.qs-task.on .qs-tstreak{text-decoration:none}
+.qs-task .t .qs-tstreak,.qs-task .t .qs-cost{text-decoration:none}
+.qs-addtodo{display:flex;gap:8px;padding:0 16px 10px}
+.qs-addtodo .fld{flex:1;margin:0}.qs-addtodo .btn{flex:none;width:48px;padding:0;display:grid;place-items:center}
+.qs-addtodo .btn svg{width:20px;height:20px}
+.qs-todo{display:flex;align-items:stretch;background:var(--card);border-radius:16px}
+.qs-todotick{flex:1;min-width:0;display:flex;align-items:center;gap:12px;border:0;background:none;padding:14px 4px 14px 14px;text-align:left;color:inherit;font:inherit}
+.qs-todotick .t{flex:1;min-width:0;font-size:16px}
+.qs-todo.on .t{color:var(--mute);text-decoration:line-through}
+.qs-todo.on .qs-check{background:#2c9a6a;border-color:#2c9a6a}
+.qs-todoed{flex:none;width:44px;border:0;background:none;color:var(--mute);display:grid;place-items:center}
+.qs-todoed svg{width:17px;height:17px}
+.qs-late{display:block;font-size:12px;color:#c2620e;margin-top:2px}
+.qs-when{flex:none;font-size:12px;font-weight:700;color:var(--teal);min-width:72px}
+.qs-upbtn{display:flex;justify-content:space-between;width:calc(100% - 32px);margin:8px 16px;padding:10px 0;border:0;border-bottom:1px solid var(--rule);background:none;font:600 14px Inter,sans-serif;color:var(--ink)}
+.qs-water{display:flex;align-items:center;gap:14px;margin:0 16px;padding:12px 14px;border-radius:18px;background:color-mix(in srgb,#5fb4e8 12%,var(--card))}
+.qs-glassbtn{flex:none;border:0;background:none;padding:0;color:color-mix(in srgb,#2f7fc8 70%,var(--ink));transition:transform .15s}
+.qs-glassbtn:active{transform:scale(.9)}
+.qs-glass{width:52px;height:68px;display:block}
+.qs-glass rect,.qs-glass path{transition:y .4s,d .4s}
+.qs-water .t{flex:1;min-width:0}.qs-water b{display:block;font-size:16px}.qs-water small{color:var(--mute);font-size:13px}
+.qs-dots{display:flex;gap:4px;margin-top:6px;flex-wrap:wrap}
+.qs-dots i{width:9px;height:9px;border-radius:50%;background:color-mix(in srgb,#5fb4e8 25%,var(--rule))}
+.qs-dots i.on{background:#3a9bd8}
+.qs-wbtns{flex:none;display:grid;gap:4px}
+.qs-wbtns .ib{width:36px;height:36px;color:var(--mute)}.qs-wbtns .ib svg{width:18px;height:18px}
+.qs-wbtns .ib:disabled{opacity:.35}
+.qs-moodcard{margin:0 16px;padding:14px;border-radius:18px;background:var(--card)}
+.qs-moods{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.qs-mood{display:grid;justify-items:center;gap:2px;padding:8px 2px;border:1.5px solid transparent;border-radius:14px;background:var(--bg);color:inherit;font:inherit;transition:transform .15s}
+.qs-mood span{font-size:26px;line-height:1.1;filter:grayscale(.5);opacity:.75}
+.qs-mood small{font-size:11px;color:var(--mute)}
+.qs-mood[aria-pressed=true]{border-color:var(--teal);background:color-mix(in srgb,var(--teal) 10%,var(--bg));transform:scale(1.04)}
+.qs-mood[aria-pressed=true] span{filter:none;opacity:1}
+.qs-mood[aria-pressed=true] small{color:var(--ink);font-weight:600}
+.qs-moodcard .fld{margin:0}

@@ -14,7 +14,12 @@ const I = {
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
   check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
   lock: svg('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'),
+  edit: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/>'),
+  minus: svg('<path d="M5 12h14"/>'),
 };
+// Extras that sit outside the day total (they never change the streak, perfect-day bonus or midnight penalty).
+const TODO_XP = 5, MOOD_XP = 5, WATER_XP = 10;
+const MOODS = [[5, '😄', 'Great'], [4, '🙂', 'Good'], [3, '😐', 'Okay'], [2, '😕', 'Low'], [1, '😣', 'Rough']];
 const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const XP = { easy: 10, medium: 20, hard: 30 };
 const XP_LABEL = { 10: 'Easy', 20: 'Medium', 30: 'Hard' };
@@ -33,9 +38,9 @@ const wd = d => (new Date(d + 'T00:00').getDay() + 6) % 7;
 const dateAdd = (d, n) => { const x = new Date(d + 'T00:00'); x.setDate(x.getDate() + n); return x.getFullYear() + '-' + pad(x.getMonth() + 1) + '-' + pad(x.getDate()); };
 
 let S, ctx;
-const ui = { ticks: new Set(), tickDay: '', warm: false };
+const ui = { ticks: new Set(), tickDay: '', warm: false, filter: 'all', upcoming: false };
 const save = () => ctx.store.set('data', S);
-const blank = () => ({ v: 1, tasks: [], log: {}, ex: {}, week: [...DEFAULT_WEEK], swap: {}, best: 0 });
+const blank = () => ({ v: 1, tasks: [], log: {}, ex: {}, week: [...DEFAULT_WEEK], swap: {}, best: 0, todos: [], waterGoal: 8 });
 
 // ---------- the day ----------
 const day = d => (S.log[d] ||= { t: {} });
@@ -58,7 +63,9 @@ function settle(d) {
   if (!s.perfect && L.b) delete L.b;
   return '';
 }
-const dayXP = L => Object.values(L.t || {}).reduce((a, b) => a + b, 0) + (L.w?.xp || 0) + (L.b || 0);
+const sumv = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
+// t: daily tasks, w: workout, b: perfect-day bonus, td: to-dos ticked that day, mx: mood, wx: water goal reached
+const dayXP = L => sumv(L.t) + (L.w?.xp || 0) + (L.b || 0) + sumv(L.td) + (L.mx || 0) + (L.wx || 0);
 const lostXP = L => (L.miss || []).reduce((a, m) => a + m.xp, 0);
 // Day by day: what you earned minus what missed tasks cost. XP never drops below 0.
 const totalXP = () => Object.keys(S.log).sort().reduce((x, d) => Math.max(0, x + dayXP(S.log[d]) - lostXP(S.log[d])), 0);
@@ -92,6 +99,88 @@ function streak() {
   return n;
 }
 const firstDay = () => Object.keys(S.log).sort()[0] || today();
+
+// ---------- task streaks ----------
+const scheduled = (t, d) => t.days.includes(wd(d)) && (t.since || '0000') <= d;
+const didTask = (t, d) => peek(d).t[t.id] != null;
+// Scheduled days in a row that were done, counting back from today. Today only adds once it's done
+// (until midnight it can't break the streak). Days the task isn't planned are skipped.
+function taskStreak(t) {
+  let n = 0, d = today();
+  if (scheduled(t, d) && didTask(t, d)) n++;
+  for (let i = 0; i < 3650; i++) {
+    d = dateAdd(d, -1);
+    if ((t.since || '0000') > d) break;
+    if (!scheduled(t, d)) continue;
+    if (didTask(t, d)) n++; else break;
+  }
+  return n;
+}
+// Last 7 days, oldest first: done, missed, off (not planned) or today (not done yet)
+function lastWeek(t) {
+  const out = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = dateAdd(today(), -i);
+    out.push(!scheduled(t, d) ? 'off' : didTask(t, d) ? 'done' : i === 0 ? 'today' : 'miss');
+  }
+  return out;
+}
+
+// ---------- to-dos ----------
+// One-off to-dos: { id, text, date, done (the day it was ticked) }. Unfinished ones move to the next day
+// and never cost XP; ticking one gives TODO_XP on the day it's ticked (log[day].td).
+const todosToday = () => {
+  const t = today(), list = (S.todos || []).filter(x => x.done ? x.done === t : x.date <= t);
+  return list.sort((a, b) => (!!a.done - !!b.done) || a.date.localeCompare(b.date) || a.added - b.added);
+};
+const upcoming = () => (S.todos || []).filter(x => !x.done && x.date > today()).sort((a, b) => a.date.localeCompare(b.date) || a.added - b.added);
+const fromText = d => { const y = dateAdd(today(), -1); return d === y ? 'from yesterday' : 'from ' + dayLabel(d); };
+function todoRow(x) {
+  const on = !!x.done, late = !on && x.date < today();
+  return `<div class="qs-todo${on ? ' on' : ''}"><button class="qs-todotick" data-todo="${esc(x.id)}" aria-pressed="${on}"><span class="qs-check">${on ? I.check : ''}</span><span class="t">${esc(x.text)}${late ? `<small class="qs-late">${fromText(x.date)}</small>` : ''}</span><span class="qs-xp">+${TODO_XP}</span></button><button class="qs-todoed" data-todoedit="${esc(x.id)}" aria-label="Edit to-do">${I.edit}</button></div>`;
+}
+function todoSheet(id) {
+  const x = S.todos.find(t => t.id === id); if (!x) return;
+  ctx.sheet.open(`<h3>Edit to-do</h3><form id="tdF"><label class="lbl" for="tdT">To-do</label><input class="fld" id="tdT" maxlength="120" required value="${esc(x.text)}">
+    <label class="lbl" for="tdD">Day</label><input class="fld" type="date" id="tdD" value="${esc(x.date)}" ${x.done ? 'disabled' : ''}>
+    ${x.done ? '<p class="note" style="margin:6px 0 0">Done today. Untick it to change the day.</p>' : '<p class="note" style="margin:6px 0 0">Not done by then? It moves to the next day. No XP is lost.</p>'}
+    <div class="acts"><button type="button" class="btn danger" id="tdDel">Delete</button><button class="btn">Save</button></div></form>`, el => {
+    el.querySelector('#tdDel').onclick = () => {
+      const i = S.todos.indexOf(x), xp = x.done ? peek(x.done).td?.[x.id] : null;
+      S.todos.splice(i, 1); if (x.done && S.log[x.done]?.td) delete S.log[x.done].td[x.id];
+      save(); ctx.sheet.close(); ctx.refresh();
+      ctx.toast('To-do deleted', () => { S.todos.splice(i, 0, x); if (xp) (day(x.done).td ||= {})[x.id] = xp; save(); ctx.refresh(); });
+    };
+    el.querySelector('#tdF').onsubmit = e => {
+      e.preventDefault();
+      const text = el.querySelector('#tdT').value.trim(); if (!text) return;
+      x.text = text; if (!x.done) x.date = el.querySelector('#tdD').value || x.date;
+      save(); ctx.sheet.close(); ctx.refresh(); ctx.toast(x.date > today() && !x.done ? 'Moved to ' + dayLabel(x.date) : 'To-do saved');
+    };
+  });
+}
+
+// ---------- water & mood ----------
+function glass(n, goal) {
+  const f = Math.min(1, n / goal), top = f ? 62 - 50 * f : 70;
+  return `<svg class="qs-glass" viewBox="0 0 48 64" aria-hidden="true"><defs><clipPath id="qsGl"><path d="M8 8h32l-4 50a4 4 0 0 1-4 4H16a4 4 0 0 1-4-4z"/></clipPath></defs>
+    <g clip-path="url(#qsGl)"><rect x="0" y="${top}" width="48" height="64" fill="#5fb4e8" opacity=".85"/><path d="M0 ${top}q6 -3 12 0t12 0 12 0 12 0v3H0z" fill="#8fd0f5"/></g>
+    <path d="M8 8h32l-4 50a4 4 0 0 1-4 4H16a4 4 0 0 1-4-4z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/></svg>`;
+}
+const waterGoal = () => S.waterGoal || 8;
+function waterCard(d) {
+  const L = peek(d), n = L.water || 0, g = waterGoal();
+  return `<div class="qs-water"><button class="qs-glassbtn" data-water="1" aria-label="Add a glass of water">${glass(n, g)}</button>
+    <div class="t"><b><span class="num">${n}</span> of ${g} glasses</b><small>${n >= g ? `Goal reached · +${WATER_XP} XP` : `Tap the glass after each one · +${WATER_XP} XP at ${g}`}</small>
+      <div class="qs-dots">${Array.from({ length: g }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div></div>
+    <div class="qs-wbtns"><button class="ib" data-waterless="1" aria-label="Remove a glass" ${n ? '' : 'disabled'}>${I.minus}</button><button class="ib" data-watergoal="1" aria-label="Change water goal">${I.edit}</button></div></div>`;
+}
+function moodCard(d) {
+  const L = peek(d);
+  return `<div class="qs-moodcard"><div class="qs-moods" role="group" aria-label="Today’s mood">${MOODS.map(([v, e, l]) => `<button class="qs-mood" data-mood="${v}" aria-pressed="${L.mood === v}"><span>${e}</span><small>${l}</small></button>`).join('')}</div>
+    <label class="lbl" for="qsJ" style="margin-top:12px">One line about today</label>
+    <input class="fld" id="qsJ" maxlength="200" placeholder="What stood out today?" value="${esc(L.note || '')}"></div>`;
+}
 
 // ---------- celebrations ----------
 function celebrate(before, msg) {
@@ -148,8 +237,33 @@ function vToday() {
       <span class="t"><b>${TYPES[type].name}</b><small>${type === 'rest' ? (L.w ? `Stretched · +${REST_XP} XP` : 'Recovery day · optional gentle stretch') : L.w ? `Done · +${L.w.xp} XP` : `Stage ${tr.stage + 1}: ${esc(stg.name)} · about ${stg.min} min · +${workoutXP(tr.stage)} XP`}</small></span>
       <span class="qs-go">${L.w ? 'View' : type === 'rest' ? 'Open' : 'Start'}</span></a>
     <div class="sec"><h2>Daily tasks</h2><a class="lnk" href="#/quest/tasks">${S.tasks.length ? 'Edit' : 'Add'}</a></div>
-    ${tasks.length ? `<div class="qs-list">${tasks.map(t => { const on = L.t[t.id] != null; return `<button class="qs-task${on ? ' on' : ''}" data-tick="${esc(t.id)}" aria-pressed="${on}"><span class="qs-check">${on ? I.check : ''}</span><span class="t">${esc(t.name)}${on ? '' : `<small class="qs-cost">Miss it: −${missXP(t.xp)} XP</small>`}</span><span class="qs-xp">+${t.xp}</span></button>`; }).join('')}</div>`
-      : `<div class="empty">${S.tasks.length ? 'No tasks for today.' : 'Add the things you want to do every day, and earn XP for each one.'}<br><br><a class="btn" href="#/quest/tasks">${S.tasks.length ? 'See your tasks' : 'Add daily tasks'}</a></div>`}`;
+    ${tasks.length ? taskList(tasks, L)
+      : `<div class="empty">${S.tasks.length ? 'No tasks for today.' : 'Add the things you want to do every day, and earn XP for each one.'}<br><br><a class="btn" href="#/quest/tasks">${S.tasks.length ? 'See your tasks' : 'Add daily tasks'}</a></div>`}
+    ${todoSection()}
+    <div class="sec"><h2>Water</h2></div>${waterCard(d)}
+    <div class="sec"><h2>How was today?</h2><p class="sub">${L.mood ? `Mood saved · +${MOOD_XP} XP` : `Pick a mood · +${MOOD_XP} XP`}</p></div>${moodCard(d)}`;
+}
+function taskList(tasks, L) {
+  const open = tasks.filter(t => L.t[t.id] == null), done = tasks.filter(t => L.t[t.id] != null);
+  const show = ui.filter === 'todo' ? open : ui.filter === 'done' ? done : tasks;
+  const tabs = [['all', 'All', tasks.length], ['todo', 'To do', open.length], ['done', 'Done', done.length]];
+  const row = t => {
+    const on = L.t[t.id] != null, st = taskStreak(t);
+    return `<button class="qs-task${on ? ' on' : ''}" data-tick="${esc(t.id)}" aria-pressed="${on}"><span class="qs-check">${on ? I.check : ''}</span>
+      <span class="t">${esc(t.name)}${on ? '' : `<small class="qs-cost">Miss it: −${missXP(t.xp)} XP</small>`}
+        <span class="qs-tstreak"><span class="qs-fl${st ? ' on' : ''}">${I.flame}${st} day${st === 1 ? '' : 's'}</span><span class="qs-7" aria-label="Last 7 days">${lastWeek(t).map(k => `<i class="${k}"></i>`).join('')}</span></span></span>
+      <span class="qs-xp">+${t.xp}</span></button>`;
+  };
+  return `<div class="chips qs-filter" role="tablist">${tabs.map(([k, l, n]) => `<button class="chip" data-filter="${k}" aria-pressed="${ui.filter === k}">${l} · ${n}</button>`).join('')}</div>
+    ${show.length ? `<div class="qs-list">${show.map(row).join('')}</div>` : `<p class="note">${ui.filter === 'done' ? 'Nothing ticked off yet.' : 'All done for today!'}</p>`}`;
+}
+function todoSection() {
+  const list = todosToday(), up = upcoming(), open = list.filter(x => !x.done).length;
+  return `<div class="sec"><h2>To-dos</h2><p class="sub">${list.length ? `${open} left · +${TODO_XP} XP each` : 'One-off things for today. Unfinished ones move to tomorrow, no XP lost.'}</p></div>
+    <form class="qs-addtodo" id="qsTd"><input class="fld" id="qsTdT" maxlength="120" placeholder="Add a to-do" autocomplete="off"><button class="btn" aria-label="Add to-do">${I.plus}</button></form>
+    ${list.length ? `<div class="qs-list">${list.map(todoRow).join('')}</div>` : ''}
+    ${up.length ? `<button class="qs-upbtn" data-upcoming="1" aria-expanded="${ui.upcoming}">Upcoming · ${up.length} <span>${ui.upcoming ? '▴' : '▾'}</span></button>
+      ${ui.upcoming ? `<div class="qs-list">${up.map(x => `<div class="qs-todo"><button class="qs-todotick" data-todoedit="${esc(x.id)}"><span class="qs-when">${esc(dayLabel(x.date))}</span><span class="t">${esc(x.text)}</span></button><button class="qs-todoed" data-todoedit="${esc(x.id)}" aria-label="Edit to-do">${I.edit}</button></div>`).join('')}</div>` : ''}` : ''}`;
 }
 
 // ---------- Exercise ----------
@@ -218,6 +332,19 @@ function stageSheet(type) {
     <div class="qs-list" style="padding:0">${PROGRAM[type].map((s, i) => `<button class="qs-stagepick${i === tr.stage ? ' on' : ''}" data-stage="${i}"><b>Stage ${i + 1}: ${esc(s.name)}</b><small>${esc(s.items.slice(0, 3).map(x => x[0] + ' ' + x[1]).join(' · '))}</small></button>`).join('')}</div>
     <div class="acts"><button class="btn ghost" data-close>Close</button></div>`, el => {
     el.onclick = e => { const b = e.target.closest('[data-stage]'); if (!b) return; tr.stage = +b.dataset.stage; tr.pts = 0; tr.hard = 0; save(); ctx.sheet.close(); ctx.refresh(); ctx.toast(`${TYPES[type].name}: stage ${tr.stage + 1}`); };
+  });
+}
+
+function waterGoalSheet() {
+  ctx.sheet.open(`<h3>Water goal</h3><p class="sub">How many glasses a day? Reaching it gives +${WATER_XP} XP.</p>
+    <div class="chips" style="flex-wrap:wrap">${[4, 5, 6, 7, 8, 9, 10, 12].map(n => `<button class="chip" data-g="${n}" aria-pressed="${waterGoal() === n}">${n} glasses</button>`).join('')}</div>
+    <div class="acts"><button class="btn ghost" data-close>Close</button></div>`, el => {
+    el.onclick = e => {
+      const b = e.target.closest('[data-g]'); if (!b) return;
+      S.waterGoal = +b.dataset.g; const L = peek(today());
+      if (S.log[today()]) { if ((L.water || 0) >= S.waterGoal) S.log[today()].wx ||= WATER_XP; else delete S.log[today()].wx; }
+      save(); ctx.sheet.close(); ctx.refresh(); ctx.toast('Water goal: ' + S.waterGoal + ' glasses');
+    };
   });
 }
 
@@ -305,7 +432,7 @@ export default {
     ctx = c;
     const d = ctx.store.get('data');
     S = d && Array.isArray(d.tasks) && d.log ? d : blank();
-    S.ex ||= {}; S.swap ||= {}; if (!Array.isArray(S.week) || S.week.length !== 7) S.week = [...DEFAULT_WEEK];
+    S.ex ||= {}; S.swap ||= {}; S.todos ||= []; S.waterGoal ||= 8; if (!Array.isArray(S.week) || S.week.length !== 7) S.week = [...DEFAULT_WEEK];
     for (const k of Object.keys(S.swap)) if (k < dateAdd(today(), -7)) delete S.swap[k]; // old day swaps
     closeDays();
   },
@@ -316,6 +443,32 @@ export default {
     el.onclick = e => {
       const t = e.target, d = today();
       if (t.closest('[data-missok]')) { delete S.notice; save(); ctx.refresh(); return; }
+      const fl = t.closest('[data-filter]'); if (fl) { ui.filter = fl.dataset.filter; ctx.refresh(); return; }
+      if (t.closest('[data-upcoming]')) { ui.upcoming = !ui.upcoming; ctx.refresh(); return; }
+      const te = t.closest('[data-todoedit]'); if (te) { todoSheet(te.dataset.todoedit); return; }
+      const td = t.closest('[data-todo]');
+      if (td) {
+        const x = S.todos.find(y => y.id === td.dataset.todo); if (!x) return;
+        const before = levelOf(totalXP());
+        if (x.done) { if (S.log[x.done]?.td) delete S.log[x.done].td[x.id]; x.done = null; }
+        else { x.done = d; (day(d).td ||= {})[x.id] = TODO_XP; }
+        save(); if (x.done) popXP(td, TODO_XP); ctx.refresh(); celebrate(before, null);
+        if (x.done && todosToday().every(y => y.done)) ctx.toast('All to-dos done for today!');
+        return;
+      }
+      if (t.closest('[data-water]')) {
+        const before = levelOf(totalXP()), L = day(d); L.water = (L.water || 0) + 1;
+        const hit = L.water >= waterGoal() && !L.wx; if (hit) L.wx = WATER_XP;
+        save(); if (hit) popXP(t.closest('[data-water]'), WATER_XP); ctx.refresh(); celebrate(before, hit ? `Water goal reached · +${WATER_XP} XP` : null); return;
+      }
+      if (t.closest('[data-waterless]')) { const L = day(d); L.water = Math.max(0, (L.water || 0) - 1); if (L.water < waterGoal()) delete L.wx; save(); ctx.refresh(); return; }
+      if (t.closest('[data-watergoal]')) { waterGoalSheet(); return; }
+      const md = t.closest('[data-mood]');
+      if (md) {
+        const before = levelOf(totalXP()), L = day(d), v = +md.dataset.mood, first = !L.mood;
+        if (L.mood === v) { delete L.mood; delete L.mx; } else { L.mood = v; L.mx = MOOD_XP; }
+        save(); if (first && L.mood) popXP(md, MOOD_XP); ctx.refresh(); celebrate(before, null); return;
+      }
       const tk = t.closest('[data-tick]');
       if (tk) {
         const task = S.tasks.find(x => x.id === tk.dataset.tick); if (!task) return;
@@ -349,6 +502,19 @@ export default {
       if (t.closest('[data-newtask]')) { taskSheet(); return; }
       const ed = t.closest('[data-edit]'); if (ed) { taskSheet(ed.dataset.edit); return; }
       const sg = t.closest('[data-sugg]'); if (sg) { S.tasks.push({ id: uid(), since: today(), name: sg.dataset.sugg, xp: XP.easy, days: [0, 1, 2, 3, 4, 5, 6] }); settle(d); save(); ctx.refresh(); ctx.toast('Added: ' + sg.dataset.sugg); }
+    };
+    el.onsubmit = e => {
+      if (e.target.id !== 'qsTd') return;
+      e.preventDefault();
+      const inp = el.querySelector('#qsTdT'), text = inp.value.trim(); if (!text) return;
+      S.todos.push({ id: uid(), text, date: today(), done: null, added: Date.now() });
+      save(); ctx.refresh(); requestAnimationFrame(() => document.getElementById('qsTdT')?.focus());
+    };
+    el.oninput = e => {
+      if (e.target.id !== 'qsJ') return;
+      const v = e.target.value, L = day(today());
+      if (v.trim()) L.note = v.slice(0, 200); else delete L.note;
+      save();
     };
     el.onchange = e => { const w = e.target.closest('[data-week]'); if (w) { S.week[+w.dataset.week] = w.value; settle(today()); save(); ctx.refresh(); ctx.toast(WD[+w.dataset.week] + ': ' + TYPES[w.value].name); } };
   },
