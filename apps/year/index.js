@@ -25,7 +25,6 @@ const WDS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 const timeLabel = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return (h % 12 || 12) + (m ? ':' + pad(m) : '') + (h < 12 ? ' am' : ' pm'); };
 const MOOD = { 5: ['😄', 'Great', '#7fc98c'], 4: ['🙂', 'Good', '#b9dc7c'], 3: ['😐', 'Okay', '#f2cf5b'], 2: ['😕', 'Low', '#f2a25c'], 1: ['😣', 'Rough', '#e8736b'] };
 const COLORS = ['#7fc98c', '#a9bcff', '#f2a7bd', '#f6c445', '#7fc1cf', '#c9a2e8'];
-const QUOTE_BG = ['#24384a', '#3b2f4f', '#2c4a3a', '#4a3528', '#1f3f4a'];
 const PROMPTS = [['wins', 'Wins', 'What went well this month?'], ['drop', 'Let go', 'What will you stop or do less of?'], ['focus', 'Focus', 'One thing to focus on next month']];
 
 let S, V, ctx;
@@ -272,7 +271,10 @@ function reviewSheet(ym) {
 
 // ---------- vision board ----------
 // Kept under its own key ('vision') so the photos aren't re-saved every time a goal moves.
+// One item = an optional photo + optional words + a background colour (+ an optional goal).
 const MAX_PHOTOS = 40;
+const BGS = ['#24384a', '#3b2f4f', '#2c4a3a', '#4a3528', '#1f3f4a', '#f2a7bd', '#f6c445', '#8fd69c', '#a9bcff', '#f4ede1'];
+const inkOn = c => { const n = parseInt(c.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255; return r * 0.3 + g * 0.59 + b * 0.11 > 150 ? '#1c1c22' : '#fff'; };
 function shrink(file) {
   return new Promise((res, rej) => {
     const img = new Image(), url = URL.createObjectURL(file);
@@ -289,46 +291,59 @@ function shrink(file) {
 function vVision() {
   const y = curYear(), items = V.items.filter(x => x.year === y), gs = goalsOf(y);
   return `${yearNav()}
-    <div class="sec yr-sechd"><div><h2>Vision board</h2><p class="sub">${items.length ? 'Press and hold a picture, then drag it to move it.' : 'Photos and words that show the year you want.'}</p></div></div>
-    <div class="yr-vadd"><label class="btn">${I.photo} Photo<input type="file" accept="image/*" id="vFile" multiple hidden></label><button class="btn ghost" data-newquote="1">${I.quote} Words</button></div>
+    <div class="sec yr-sechd"><div><h2>Vision board</h2><p class="sub">${items.length ? 'Tap a card to change it. Press and hold, then drag to move it.' : 'Photos and words that show the year you want.'}</p></div><button class="btn yr-add" data-vadd="1">${I.plus} Add</button></div>
     ${items.length ? `<div class="yr-board" id="vBoard">${items.map(x => {
-      const g = gs.find(z => z.id === x.goal);
-      return x.kind === 'photo'
-        ? `<button class="yr-vi photo" data-vi="${esc(x.id)}" style="aspect-ratio:${x.w}/${x.h}"><img src="${x.src}" alt="${esc(x.text || 'Vision photo')}" draggable="false">${x.text || g ? `<span class="cap">${esc(x.text || '')}${g ? `<em style="--gc:${g.color}">${esc(g.title)}</em>` : ''}</span>` : ''}</button>`
-        : `<button class="yr-vi quote" data-vi="${esc(x.id)}" style="--qb:${x.bg}"><q>${esc(x.text)}</q>${g ? `<em style="--gc:${g.color}">${esc(g.title)}</em>` : ''}</button>`;
-    }).join('')}</div>` : `<div class="empty">Add a few photos of places, people and moments you want this year, and words that keep you going.</div>`}`;
+      const g = gs.find(z => z.id === x.goal), bg = x.bg || BGS[0];
+      return `<button class="yr-vi${x.src ? ' photo' : ' quote'}" data-vi="${esc(x.id)}" style="--qb:${bg};--qi:${inkOn(bg)}">
+        ${x.src ? `<img src="${x.src}" alt="${esc(x.text || 'Vision photo')}" draggable="false" style="aspect-ratio:${x.w}/${x.h}">` : ''}
+        ${x.text || g ? `<span class="yr-vtxt">${x.text ? `<q>${esc(x.text)}</q>` : ''}${g ? `<em style="--gc:${g.color}">${esc(g.title)}</em>` : ''}</span>` : ''}</button>`;
+    }).join('')}</div>` : `<button class="empty yr-vempty" data-vadd="1">${I.plus}<br>Add a photo of a place, person or moment you want this year, words that keep you going, or both.</button>`}`;
 }
-function visionSheet(id, kind = 'quote') {
+function visionSheet(id) {
   const x = id ? V.items.find(v => v.id === id) : null, gs = goalsOf(curYear());
-  const k = x?.kind || kind;
-  ctx.sheet.open(`<h3>${x ? (k === 'photo' ? 'Photo' : 'Words') : 'Add words'}</h3>
-    ${k === 'photo' && x ? `<img class="yr-vprev" src="${x.src}" alt="">` : ''}
-    <form id="vF"><label class="lbl" for="vT">${k === 'photo' ? 'Caption (optional)' : 'Words'}</label>
-      ${k === 'photo' ? `<input class="fld" id="vT" maxlength="80" value="${esc(x?.text || '')}">` : `<textarea class="fld yr-ta" id="vT" maxlength="160" required placeholder="e.g. Small steps, every day">${esc(x?.text || '')}</textarea>`}
+  const st = { src: x?.src || '', w: x?.w || 0, h: x?.h || 0, bg: x?.bg || BGS[0] };
+  ctx.sheet.open(`<h3>${x ? 'Edit card' : 'Add to your board'}</h3>
+    <form id="vF">
+      <div class="yr-vpick" id="vPick"></div>
+      <input type="file" accept="image/*" id="vFile" class="yr-file" tabindex="-1">
+      <label class="lbl" for="vT">Words ${'<small>(optional with a photo)</small>'}</label>
+      <textarea class="fld yr-ta" id="vT" maxlength="160" placeholder="e.g. Small steps, every day">${esc(x?.text || '')}</textarea>
+      <span class="lbl">Background colour</span>
+      <div class="chips yr-colors">${BGS.map((c, i) => `<button type="button" class="chip" data-c="${c}" aria-pressed="${st.bg === c}" style="--c:${c}" aria-label="Colour ${i + 1}"></button>`).join('')}</div>
       ${gs.length ? `<label class="lbl" for="vG">For a goal (optional)</label><select class="fld" id="vG"><option value="">None</option>${gs.map(g => `<option value="${esc(g.id)}" ${x?.goal === g.id ? 'selected' : ''}>${esc(g.title)}</option>`).join('')}</select>` : ''}
-      ${k === 'quote' ? `<span class="lbl">Background</span><div class="chips yr-colors">${QUOTE_BG.map((c, i) => `<button type="button" class="chip" data-c="${c}" aria-pressed="${(x?.bg || QUOTE_BG[0]) === c}" style="--c:${c}" aria-label="Background ${i + 1}"></button>`).join('')}</div>` : ''}
-      <div class="acts">${x ? '<button type="button" class="btn danger" id="vDel">Remove</button>' : '<button type="button" class="btn ghost" data-close>Cancel</button>'}<button class="btn">${x ? 'Save' : 'Add'}</button></div></form>`, el => {
+      <div class="acts">${x ? '<button type="button" class="btn danger" id="vDel">Remove</button>' : '<button type="button" class="btn ghost" data-close>Cancel</button>'}<button class="btn" id="vSave">${x ? 'Save' : 'Add to board'}</button></div></form>`, el => {
+    const pick = el.querySelector('#vPick'), file = el.querySelector('#vFile');
+    const showPick = () => {
+      pick.style.setProperty('--qb', st.bg);
+      pick.innerHTML = st.src
+        ? `<img src="${st.src}" alt=""><span class="yr-vpbtns"><button type="button" class="btn ghost" data-vp="change">${I.photo} Change photo</button><button type="button" class="btn ghost" data-vp="remove">Remove photo</button></span>`
+        : `<button type="button" class="yr-vpadd" data-vp="change">${I.photo}<b>Attach a photo</b><small>Optional · from your gallery or camera</small></button>`;
+    };
+    showPick();
+    file.onchange = async () => {
+      const f = file.files?.[0]; if (!f) return;
+      if (!x?.src && V.items.filter(v => v.src).length >= MAX_PHOTOS) { ctx.toast(`Your board holds up to ${MAX_PHOTOS} photos`); return; }
+      pick.innerHTML = '<p class="note" style="margin:0;padding:30px 0;text-align:center">Adding photo…</p>';
+      try { Object.assign(st, await shrink(f)); } catch (e) { ctx.toast('Couldn’t read that picture'); }
+      file.value = ''; showPick();
+    };
     el.onclick = e => {
-      const c = e.target.closest('[data-c]'); if (c) el.querySelectorAll('[data-c]').forEach(b => b.setAttribute('aria-pressed', b === c));
+      const c = e.target.closest('[data-c]'); if (c) { st.bg = c.dataset.c; el.querySelectorAll('[data-c]').forEach(b => b.setAttribute('aria-pressed', b === c)); pick.style.setProperty('--qb', st.bg); return; }
+      const vp = e.target.closest('[data-vp]');
+      if (vp) { if (vp.dataset.vp === 'change') file.click(); else { st.src = ''; st.w = st.h = 0; showPick(); } return; }
       if (e.target.closest('#vDel')) { const i = V.items.indexOf(x); V.items.splice(i, 1); saveV(); ctx.sheet.close(); ctx.refresh(); ctx.toast('Removed from your board', () => { V.items.splice(i, 0, x); saveV(); ctx.refresh(); }); }
     };
     el.querySelector('#vF').onsubmit = e => {
       e.preventDefault();
-      const text = el.querySelector('#vT').value.trim(); if (k === 'quote' && !text) return;
-      const rec = { text, goal: el.querySelector('#vG')?.value || '' };
-      if (k === 'quote') rec.bg = el.querySelector('[data-c][aria-pressed=true]')?.dataset.c || QUOTE_BG[0];
-      if (x) Object.assign(x, rec); else V.items.push({ id: uid(), kind: 'quote', year: curYear(), ...rec });
-      saveV(); ctx.sheet.close(); ctx.refresh();
+      const text = el.querySelector('#vT').value.trim();
+      if (!text && !st.src) { ctx.toast('Attach a photo or write some words'); return; }
+      const rec = { text, bg: st.bg, goal: el.querySelector('#vG')?.value || '', src: st.src || undefined, w: st.w, h: st.h, kind: st.src ? 'photo' : 'quote' };
+      if (!rec.src) { delete rec.src; delete rec.w; delete rec.h; }
+      if (x) { if (!st.src) { delete x.src; delete x.w; delete x.h; } Object.assign(x, rec); }
+      else V.items.push({ id: uid(), year: curYear(), ...rec });
+      saveV(); ctx.sheet.close(); ctx.refresh(); ctx.toast(x ? 'Card saved' : 'Added to your board');
     };
   });
-}
-async function addPhotos(files) {
-  const y = curYear(), have = V.items.filter(x => x.kind === 'photo').length;
-  const list = [...files].slice(0, Math.max(0, MAX_PHOTOS - have));
-  if (!list.length) return ctx.toast(`Your board holds up to ${MAX_PHOTOS} photos`);
-  let n = 0;
-  for (const f of list) { try { const p = await shrink(f); V.items.push({ id: uid(), kind: 'photo', year: y, text: '', goal: '', ...p }); n++; } catch (e) {} }
-  saveV(); ctx.refresh(); ctx.toast(n ? `${n} photo${n > 1 ? 's' : ''} added` : 'Couldn’t read that picture');
 }
 // Press and hold, then drag onto another item to move it there.
 function bindBoard(el) {
@@ -417,10 +432,9 @@ export default {
       const md = t.closest('[data-mode]'); if (md) { ui.mode = md.dataset.mode; ctx.refresh(); return; }
       const dy = t.closest('[data-day]'); if (dy) { daySheet(dy.dataset.day); return; }
       const rv = t.closest('[data-review]'); if (rv) { reviewSheet(rv.dataset.review); return; }
-      if (t.closest('[data-newquote]')) { visionSheet(null, 'quote'); return; }
+      if (t.closest('[data-vadd]')) { visionSheet(null); return; }
       const vi = t.closest('[data-vi]'); if (vi) { visionSheet(vi.dataset.vi); return; }
     };
-    el.onchange = e => { if (e.target.id === 'vFile' && e.target.files?.length) addPhotos(e.target.files); };
   },
 
   // From the first-run setup: set the word and add goals (titles already there aren't added again).
