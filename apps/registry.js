@@ -7,7 +7,10 @@
 //   onlineCopy?()   true when the app keeps a copy of its data in the signed-in account
 //   deleteOnline?() deletes that copy (called by Settings before the app's data is deleted)
 //   views?      extra screens that aren't tabs: { viewId: tabIdToHighlight }. #/<app>/<view>/<arg> → ctx.route.arg
-//   init(ctx)   load data; ctx = { store, toast, sheet, go, refresh, route, cloud }
+//   init(ctx)   load data; ctx = { store, toast, sheet, go, refresh, route, cloud, app(id) }
+//   backup?     store keys also saved to the signed-in Google account (core/sync.js), e.g. ['data']
+//   scene?()    pond on Home: { pads: [{ id, label, done }], streak, xpToday }; tapScene?(id) when a pad is tapped
+//   word?()     word of the year, shown on Home
 //   render(view, el, ctx)   draw a view into el (event handlers go on el.onclick / el.onsubmit / el.onchange)
 //   actions?(view)          header buttons: [{ id, label, icon, onClick }]
 //   summary?()              home card: { value, label, sub, note?, meter?, over?, quick?: [{ label, href }] }
@@ -20,5 +23,6 @@ import spare from './spare/index.js';
 import pokedex from './pokedex/index.js';
 import content from './content/index.js';
 import quest from './quest/index.js';
+import year from './year/index.js';
 
-export default [spare, pokedex, content, quest];
+export default [spare, pokedex, content, quest, year];

@@ -6,7 +6,7 @@ import * as cloud from './cloud.js';
 import * as sync from './sync.js';
 import { pondInto } from './pond.js';
 
-const VERSION = '2.19.0';
+const VERSION = '2.20.0';
 const main = $('#main'), tabsEl = $('#tabs'), drawer = $('#drawer');
 const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -34,6 +34,7 @@ function ctxFor(app) {
     store: sync.wrap(app, scoped(app.id)), toast, sheet, go, cloud,
     refresh: () => render(true),
     get route() { return route; },
+    app: id => apps.find(a => a.id === id), // read another app's helpers (e.g. Year reads Quest's days)
   });
   return ctxs.get(app.id);
 }

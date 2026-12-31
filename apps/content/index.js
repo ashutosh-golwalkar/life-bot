@@ -219,6 +219,8 @@ export default {
     bind(el);
   },
 
+  monthPosted(ym) { return S ? S.posts.filter(p => p.stage === 'posted' && p.date?.startsWith(ym)).length : null; }, // for the Year app
+
   summary() {
     if (!S) return {};
     const t = today(), end = dateAdd(t, 6);

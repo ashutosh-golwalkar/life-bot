@@ -693,6 +693,15 @@ export default {
     return { pads: padsFor(d), streak: streak(), xpToday: dayXP(peek(d)) };
   },
   tapScene(id) { tickTask(id, null); },
+  // For the Year app: one day at a glance.
+  dayInfo(d) {
+    if (!S) return null;
+    const L = peek(d), st = status(d);
+    return { mood: L.mood || 0, note: L.note || '', done: st.done, total: st.total, pct: st.total ? st.done / st.total : null, perfect: !!L.b, water: L.water || 0, sleep: L.sleep || 0, steps: L.steps || 0, workout: !!L.w, xp: dayXP(L) };
+  },
+  taskList() { return S ? S.tasks.map(t => ({ id: t.id, name: t.name })) : []; },
+  // How many times a daily task was ticked between two days (inclusive), for goals linked to it.
+  taskCount(id, from, to = today()) { let n = 0; for (const [d, L] of Object.entries(S?.log || {})) if (d >= from && d <= to && L.t?.[id] != null) n++; return n; },
 
   summary() {
     if (!S) return {};

@@ -489,6 +489,8 @@ export default {
     if (view === 'insights') requestAnimationFrame(drawChart);
   },
 
+  monthStats(ym) { return S ? stats(ym) : null; }, // for the Year app's monthly review
+
   summary() {
     const k = curYM(), s = stats(k), dl = daysIn(k) - +today().slice(8) + 1;
     const quick = [{ label: '+ Add expense', href: '#/spare/add' }, { label: 'Insights', href: '#/spare/insights' }];

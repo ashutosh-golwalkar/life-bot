@@ -89,3 +89,6 @@ A daily backup to Google Drive is set up with the Apps Script in `tools/pokedex-
 - **Settings → Download backup** saves one file with every app's data. **Restore** brings it back on any phone, and old Spare backups work too.
 - On first launch, data from the standalone Spare app on the same phone is brought over automatically.
 - Uninstalling an app installed from this domain may offer to **clear site data**. Say no, because that would erase Life Bot's data too.
+
+### Year
+Goals for the year (cards with + / −, optional target and unit, optionally linked to a Quest daily task so each tick adds 1), word of the year (shown on Home), Year in dots (365 dots coloured by Quest mood or by tasks done; tap a dot for that day), Monthly reset (the month's numbers from Quest, Spare and Content plus three prompts), and a vision board (photos shrunk to ~900 px and words; press and hold to drag). Photos are stored under their own key (`vision`) so goal changes don't re-upload them. From 15 December the next year is shown by default.
