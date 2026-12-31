@@ -411,7 +411,7 @@ export default {
         goal.manual = (goal.manual || 0) + dir * by;
         if (goalVal(goal) < 0 || (!goal.target && goal.manual > 100)) goal.manual -= dir * by;
         save(); ctx.refresh();
-        if (before < 1 && goalPct(goal) >= 1) ctx.toast(`Goal reached: ${goal.title} 🎉`);
+        if (before < 1 && goalPct(goal) >= 1) { ctx.toast(`Goal reached: ${goal.title} 🎉`); ctx.sound?.('chime'); } else if (dir > 0) ctx.sound?.('tick');
         return;
       }
       const md = t.closest('[data-mode]'); if (md) { ui.mode = md.dataset.mode; ctx.refresh(); return; }
@@ -423,6 +423,17 @@ export default {
     el.onchange = e => { if (e.target.id === 'vFile' && e.target.files?.length) addPhotos(e.target.files); };
   },
 
+  // From the first-run setup: set the word and add goals (titles already there aren't added again).
+  applySetup({ year, word, goals = [] }) {
+    if (!S) return;
+    if (word) S.words[year] = word;
+    const have = new Set(S.goals.filter(g => g.year === year).map(g => g.title.toLowerCase()));
+    for (const title of goals) if (title && !have.has(title.toLowerCase())) {
+      const n = title.match(/(\d[\d,]*)/), target = n ? Math.min(1e6, +n[1].replace(/,/g, '')) : 0;
+      S.goals.push({ id: uid(), year, title, target: target > 1 ? target : 0, unit: '', task: '', color: COLORS[S.goals.length % COLORS.length], manual: 0, created: Date.now(), from: year + '-01-01' < today() ? today() : year + '-01-01' });
+    }
+    save();
+  },
   word() { return S?.words?.[defaultYear()] || S?.words?.[new Date().getFullYear()] || ''; },
 
   summary() {

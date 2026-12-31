@@ -28,6 +28,7 @@ core/ui.js          shared helpers: dates, money, toast, bottom sheets
 core/cloud.js       sign-in, teams, invites and shared items (Firebase)
 core/pond.js        the animated koi pond (Home + Quest Today in the Pond look); pondInto() keeps it alive across re-renders
 core/pond.css       the Pond look (default): dark, frosted glass; Classic = the original look (Settings → Look)
+core/sound.js       optional Web Audio effects (tick, bloom, drop, coin, chime, level); apps call ctx.sound(name)
 core/sync.js        online save: apps with `backup: ['data']` are also kept in the signed-in Google account (users/{uid}/{app}/{key})
 core/firebase-config.js  Firebase web config (null = sharing off)
 firestore.rules     security rules to paste into Firebase
@@ -96,3 +97,5 @@ Goals for the year (cards with + / −, optional target and unit, optionally lin
 Calendar (in Year): a month grid with your own plans (time, note, colour, repeat weekly/monthly/yearly) plus read-only items from other apps via `calItems(ym)`: Content posts (tap opens the post), Spare fixed-cost due dates, Quest dated to-dos and workouts (done, or planned from today on). Dots show plans, posts, dues and to-dos; workouts appear only in the day list.
 
 Spare extras: a savings jar (money in = an expense in category `jar`, so it lowers left to spend; taking out = money in `jarout`; balance = ins − outs; optional goal and name), monthly budgets per category (`S.budgets`, same every month; bars on Month and Insights), and no-spend days (days up to today with no expenses, jar deposits don't count).
+
+Profile: your name and choices (setup done, sounds on) live in a small `profile` store that syncs like an app's data (a pseudo-app passed only to sync). A first-run year setup (Home banner, or Settings → You) asks for name, word of the year, 3 goals (added to Year) and habits (added to Quest as easy daily tasks), then the look; every step can be skipped and nothing is added twice. Settings → Look also has accent colours (per device, `data-accent`) and Sounds (off by default). Perfect days rain confetti.

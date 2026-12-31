@@ -192,9 +192,18 @@ function moodCard(d) {
 }
 
 // ---------- celebrations ----------
+// Confetti for a perfect day (no card, just falling colour).
+function burst() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const o = document.createElement('div');
+  o.className = 'qs-burst';
+  o.innerHTML = `<div class="qs-confetti">${Array.from({ length: 48 }, (_, i) => `<i style="--x:${Math.random() * 100}vw;--d:${(Math.random() * 0.6).toFixed(2)}s;--c:${['#f2b01e', '#e0703a', '#7fc98c', '#a9bcff', '#f2a7bd'][i % 5]}"></i>`).join('')}</div>`;
+  document.body.append(o); setTimeout(() => o.remove(), 3200);
+}
 function celebrate(before, msg) {
   const after = levelOf(totalXP());
   if (after > before) {
+    ctx.sound?.('level');
     const o = document.createElement('div');
     o.className = 'qs-levelup';
     o.innerHTML = `<div class="qs-confetti">${Array.from({ length: 40 }, (_, i) => `<i style="--x:${Math.random() * 100}vw;--d:${(Math.random() * 0.8).toFixed(2)}s;--c:${['#f2b01e', '#e0703a', '#2c9a6a', '#7a6bd6', '#2f7fc8'][i % 5]}"></i>`).join('')}</div>
@@ -282,6 +291,8 @@ function tickTask(id, from) {
   if (on) delete L.t[task.id]; else L.t[task.id] = task.xp;
   const perfect = !on && settle(d) === 'perfect'; if (on) settle(d);
   save();
+  if (!on) ctx.sound?.(perfect ? 'chime' : isPond() ? 'bloom' : 'tick');
+  if (perfect) burst();
   if (!on && from) popXP(from, task.xp + (perfect ? BONUS : 0));
   celebrate(before, perfect ? `Perfect day! +${BONUS} XP bonus` : !from ? (on ? `${task.name}: unticked` : `${task.name} · +${task.xp} XP`) : null);
 }
@@ -349,7 +360,7 @@ function finishSheet() {
       const rate = r.dataset.rate; let msg = `Workout done · +${xp} XP`;
       if (rate === 'easy') { tr.pts += 1.5; tr.hard = 0; } else if (rate === 'right') { tr.pts += 1; tr.hard = 0; } else { tr.pts = Math.max(0, tr.pts - 0.5); tr.hard++; }
       if (tr.pts >= 3 && tr.stage < PROGRAM[type].length - 1) { tr.stage++; tr.pts = 0; msg = `Stage up! ${TYPES[type].name}: ${PROGRAM[type][tr.stage].name}`; }
-      if (settle(d) === 'perfect') msg += ` · Perfect day! +${BONUS} XP`;
+      if (settle(d) === 'perfect') { msg += ` · Perfect day! +${BONUS} XP`; burst(); ctx.sound?.('chime'); }
       save(); ctx.refresh();
       celebrate(before, null);
       ctx.toast(msg, () => { const o = JSON.parse(snap); S.ex[type] = o.t; if (o.L) S.log[d] = o.L; else delete S.log[d]; save(); ctx.refresh(); });
@@ -629,14 +640,14 @@ export default {
         const before = levelOf(totalXP());
         if (x.done) { if (S.log[x.done]?.td) delete S.log[x.done].td[x.id]; x.done = null; }
         else { x.done = d; (day(d).td ||= {})[x.id] = TODO_XP; }
-        save(); if (x.done) popXP(td, TODO_XP); ctx.refresh(); celebrate(before, null);
+        save(); if (x.done) { popXP(td, TODO_XP); ctx.sound?.('tick'); } ctx.refresh(); celebrate(before, null);
         if (x.done && todosToday().every(y => y.done)) ctx.toast('All to-dos done for today!');
         return;
       }
       if (t.closest('[data-water]')) {
         const before = levelOf(totalXP()), L = day(d); L.water = (L.water || 0) + 1; ui.pour = true;
         const hit = L.water >= waterGoal() && !L.wx; if (hit) L.wx = WATER_XP;
-        save(); if (hit) popXP(t.closest('[data-water]'), WATER_XP); ctx.refresh(); celebrate(before, hit ? `Water goal reached · +${WATER_XP} XP` : null); return;
+        save(); ctx.sound?.('drop'); if (hit) popXP(t.closest('[data-water]'), WATER_XP); ctx.refresh(); celebrate(before, hit ? `Water goal reached · +${WATER_XP} XP` : null); return;
       }
       if (t.closest('[data-waterless]')) { const L = day(d); L.water = Math.max(0, (L.water || 0) - 1); if (L.water < waterGoal()) delete L.wx; save(); ctx.refresh(); return; }
       if (t.closest('[data-watergoal]')) { waterGoalSheet(); return; }
@@ -710,6 +721,14 @@ export default {
     }
     for (const x of S.todos || []) { const d = x.done || x.date; if (d?.startsWith(ym)) out.push({ date: d, kind: 'todo', title: x.text, sub: x.done ? 'Done' : '', href: '#/quest/today', done: !!x.done }); }
     return out;
+  },
+  // From the first-run setup: add habits as easy, every-day tasks (names already there are skipped).
+  addTasks(names) {
+    if (!S) return 0;
+    const have = new Set(S.tasks.map(t => t.name.toLowerCase())); let n = 0;
+    for (const name of names) if (name && !have.has(name.toLowerCase())) { S.tasks.push({ id: uid(), since: today(), name, xp: XP.easy, days: [0, 1, 2, 3, 4, 5, 6] }); have.add(name.toLowerCase()); n++; }
+    if (n) { settle(today()); save(); }
+    return n;
   },
   taskList() { return S ? S.tasks.map(t => ({ id: t.id, name: t.name })) : []; },
   // How many times a daily task was ticked between two days (inclusive), for goals linked to it.

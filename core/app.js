@@ -5,8 +5,9 @@ import { $, esc, toast, sheet, today, initials } from './ui.js';
 import * as cloud from './cloud.js';
 import * as sync from './sync.js';
 import { pondInto } from './pond.js';
+import { play } from './sound.js';
 
-const VERSION = '2.22.0';
+const VERSION = '2.23.0';
 const main = $('#main'), tabsEl = $('#tabs'), drawer = $('#drawer');
 const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -35,6 +36,7 @@ function ctxFor(app) {
     refresh: () => render(true),
     get route() { return route; },
     app: id => apps.find(a => a.id === id), // read another app's helpers (e.g. Year reads Quest's days)
+    sound: name => { if (prof().sounds) play(name); }, // small effects, only when turned on in Settings
   });
   return ctxs.get(app.id);
 }
@@ -89,15 +91,89 @@ let sx = null;
 addEventListener('touchstart', e => { const x = e.touches[0].clientX; sx = (drawer.hidden && x < 24) || !drawer.hidden ? x : null; }, { passive: true });
 addEventListener('touchend', e => { if (sx == null) return; const dx = e.changedTouches[0].clientX - sx; if (drawer.hidden && dx > 60) openDrawer(true); else if (!drawer.hidden && dx < -60) openDrawer(false); sx = null; }, { passive: true });
 
+// ---------- profile ----------
+// Your name and a few choices that belong to you, not one app. Saved to the Google account like an app's data.
+const profileApp = { id: 'profile', name: 'Profile', backup: ['data'], async init() {} };
+const prof = () => ctxFor(profileApp).store.get('data') || {};
+const setProf = patch => ctxFor(profileApp).store.set('data', { ...prof(), ...patch });
+
 // ---------- look ----------
 // Pond (default) or Classic. Kept per device; index.html applies it before the first paint.
 const THEME_KEY = 'lifebot.theme';
 const isPond = () => document.documentElement.dataset.theme === 'pond';
+const ACCENTS = [['', 'Default'], ['lotus', 'Lotus'], ['lily', 'Lily'], ['amber', 'Amber'], ['sky', 'Sky'], ['lavender', 'Lavender']];
+const accent = () => document.documentElement.dataset.accent || '';
+function setAccent(a) {
+  try { a ? localStorage.setItem('lifebot.accent', a) : localStorage.removeItem('lifebot.accent'); } catch (e) {}
+  if (a) document.documentElement.dataset.accent = a; else delete document.documentElement.dataset.accent;
+  render(true);
+}
 function setTheme(t) {
   try { localStorage.setItem(THEME_KEY, t); } catch (e) {}
   document.documentElement.dataset.theme = t;
   document.querySelector('meta[name=theme-color]')?.setAttribute('content', t === 'pond' ? '#0d161c' : '#0b5d63');
   render(true);
+}
+
+// ---------- first-run year setup ----------
+// Name → word of the year → 3 goals → habits (become Quest daily tasks) → look. Every step can be skipped;
+// nothing already there is changed (goals and habits with the same name aren't added twice).
+const setupYear = () => { const d = new Date(); return d.getMonth() === 11 && d.getDate() >= 15 ? d.getFullYear() + 1 : d.getFullYear(); };
+const WORDS = ['Bloom', 'Steady', 'Brave', 'Focus', 'Grow', 'Calm', 'Strong', 'Create'];
+const GOAL_IDEAS = ['Read 24 books', 'Run a 10K', 'Save ₹1,00,000', 'Learn to cook 20 dishes', 'Meditate 100 times', 'Post 100 videos'];
+const HABIT_IDEAS = ['Drink 8 glasses of water', 'Read 20 pages', 'Meditate 10 minutes', 'Walk 30 minutes', 'Journal for 5 minutes', 'No phone for the first hour', 'In bed by 11 pm', 'Stretch 10 minutes'];
+function setupWizard() {
+  const y = setupYear(), year = apps.find(a => a.id === 'year'), quest = apps.find(a => a.id === 'quest');
+  const have = new Set((quest?.taskList?.() || []).map(t => t.name.toLowerCase()));
+  const st = { step: 0, name: prof().name || '', word: '', goals: ['', '', ''], habits: new Set(), custom: [] };
+  const steps = ['name', 'word', 'goals', 'habits', 'look'];
+  const dots = () => `<div class="wz-dots">${steps.map((_, i) => `<i class="${i <= st.step ? 'on' : ''}"></i>`).join('')}</div>`;
+  const nav = (last) => `<div class="acts"><button type="button" class="btn ghost" id="wzBack">${st.step ? 'Back' : 'Cancel'}</button><button type="button" class="btn ghost" id="wzSkip">Skip</button><button class="btn" id="wzNext">${last ? 'Finish' : 'Next'}</button></div>`;
+  const read = p => {
+    if (st.step === 0) st.name = p.querySelector('#wzN').value.trim();
+    if (st.step === 1) st.word = p.querySelector('#wzW').value.trim();
+    if (st.step === 2) st.goals = [...p.querySelectorAll('[data-g]')].map(i => i.value.trim());
+  };
+  function show() {
+    let body = '';
+    if (st.step === 0) body = `<h3>Hi! What should we call you?</h3><p class="sub">Used in the greeting on Home.</p><input class="fld" id="wzN" maxlength="40" value="${esc(st.name)}" placeholder="Your name">`;
+    if (st.step === 1) body = `<h3>Your word for ${y}</h3><p class="sub">One word to come back to all year. It shows on Home and in Year.</p><input class="fld" id="wzW" maxlength="24" value="${esc(st.word)}" placeholder="e.g. Bloom"><div class="chips" style="margin-top:10px">${WORDS.map(w => `<button type="button" class="chip" data-word="${w}">${w}</button>`).join('')}</div>`;
+    if (st.step === 2) body = `<h3>Three goals for ${y}</h3><p class="sub">Make them specific. You can change them in Year → Goals.</p>${st.goals.map((g, i) => `<input class="fld" data-g="${i}" maxlength="80" value="${esc(g)}" placeholder="Goal ${i + 1}" style="margin-top:8px">`).join('')}<span class="lbl">Ideas (tap to use)</span><div class="chips">${GOAL_IDEAS.map(g => `<button type="button" class="chip" data-gi="${esc(g)}">${esc(g)}</button>`).join('')}</div>`;
+    if (st.step === 3) {
+      const list = [...HABIT_IDEAS, ...st.custom];
+      body = `<h3>Habits to track every day</h3><p class="sub">Each one becomes a Quest daily task (easy, every day). Pick about 4.</p><div class="chips">${list.map(h => have.has(h.toLowerCase()) ? `<button type="button" class="chip" disabled aria-pressed="true">${esc(h)} ✓</button>` : `<button type="button" class="chip" data-h="${esc(h)}" aria-pressed="${st.habits.has(h)}">${esc(h)}</button>`).join('')}</div>
+        <div class="two" style="margin-top:10px"><input class="fld" id="wzH" maxlength="60" placeholder="Your own habit"><button type="button" class="btn ghost" id="wzHA">Add</button></div>`;
+    }
+    if (st.step === 4) body = `<h3>Pick a look</h3><p class="sub">You can change it any time in Settings.</p><div class="look"><button type="button" data-theme-pick="pond" aria-pressed="${isPond()}"><i class="lp"></i><b>Pond</b><small>Calm and dark</small></button><button type="button" data-theme-pick="classic" aria-pressed="${!isPond()}"><i class="lc"></i><b>Classic</b><small>Teal, light or dark</small></button></div>
+      <span class="lbl" style="margin-top:14px">Accent colour</span><div class="accents">${ACCENTS.map(([k, l]) => `<button type="button" data-accent-pick="${k}" aria-pressed="${accent() === k}" class="ac-${k || 'def'}"><i></i><small>${l}</small></button>`).join('')}</div>`;
+    sheet.open(`${dots()}<form id="wzF">${body}${nav(st.step === steps.length - 1)}</form>`, p => {
+      p.onclick = e => {
+        const w = e.target.closest('[data-word]'); if (w) { p.querySelector('#wzW').value = w.dataset.word; return; }
+        const gi = e.target.closest('[data-gi]'); if (gi) { const empty = [...p.querySelectorAll('[data-g]')].find(i => !i.value.trim()); if (empty) empty.value = gi.dataset.gi; return; }
+        const h = e.target.closest('[data-h]'); if (h) { const v = h.dataset.h; st.habits.has(v) ? st.habits.delete(v) : st.habits.add(v); h.setAttribute('aria-pressed', st.habits.has(v)); return; }
+        const tp = e.target.closest('[data-theme-pick]'); if (tp) { const t = tp.dataset.themePick; try { localStorage.setItem(THEME_KEY, t); } catch (err) {} document.documentElement.dataset.theme = t; p.querySelectorAll('[data-theme-pick]').forEach(b => b.setAttribute('aria-pressed', b === tp)); return; }
+        const ap = e.target.closest('[data-accent-pick]'); if (ap) { const a = ap.dataset.accentPick; try { a ? localStorage.setItem('lifebot.accent', a) : localStorage.removeItem('lifebot.accent'); } catch (err) {} if (a) document.documentElement.dataset.accent = a; else delete document.documentElement.dataset.accent; p.querySelectorAll('[data-accent-pick]').forEach(b => b.setAttribute('aria-pressed', b === ap)); return; }
+        if (e.target.closest('#wzBack')) { read(p); if (st.step) { st.step--; show(); } else sheet.close(); return; }
+        if (e.target.closest('#wzSkip')) { if (st.step === 0) st.name = prof().name || ''; if (st.step === 1) st.word = ''; if (st.step === 2) st.goals = ['', '', '']; if (st.step === 3) st.habits.clear(); next(); }
+      };
+      const addHabit = () => { const v = p.querySelector('#wzH').value.trim(); if (!v) return; if (!st.custom.includes(v) && !HABIT_IDEAS.includes(v)) st.custom.push(v); st.habits.add(v); show(); };
+      p.querySelector('#wzHA')?.addEventListener('click', addHabit);
+      p.querySelector('#wzH')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addHabit(); } });
+      p.querySelector('#wzF').onsubmit = e => { e.preventDefault(); read(p); next(); };
+    });
+  }
+  function next() { if (st.step < steps.length - 1) { st.step++; show(); } else finish(); }
+  function finish() {
+    sheet.close();
+    setProf({ name: st.name, setup: true });
+    const goals = st.goals.filter(Boolean);
+    year?.applySetup?.({ year: y, word: st.word, goals });
+    const added = quest?.addTasks?.([...st.habits]) || 0;
+    render(true);
+    toast(`You’re set for ${y}${goals.length ? ` · ${goals.length} goal${goals.length > 1 ? 's' : ''}` : ''}${added ? ` · ${added} habit${added > 1 ? 's' : ''} in Quest` : ''}`);
+    if (prof().sounds) play('chime');
+  }
+  show();
 }
 
 // ---------- home ----------
@@ -118,7 +194,8 @@ function homePond(greet, date) {
 }
 function renderHome() {
   const h = new Date().getHours();
-  const greet = h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  const nm = (prof().name || '').trim().split(/\s+/)[0];
+  const greet = (h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening') + (nm ? ', ' + nm : '');
   const date = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
   const cards = apps.map(a => {
     const s = a.summary?.() || {};
@@ -136,6 +213,7 @@ function renderHome() {
     ${isPond() ? '<div id="pondSlot"></div>' : ''}
     ${storeMode() !== 'idb' && 'indexedDB' in window ? `<div class="banner warn" id="dbWarn"><span><b>Your saved data may not be showing.</b><br>Life Bot couldn’t open its database on this phone. Close Life Bot completely, then open it again. Don’t add anything until your data is back, and don’t clear the app’s storage.</span><button class="btn" id="dbRetry">Try again</button></div>` : ''}
     ${saveBanner()}
+    ${!prof().setup ? `<div class="banner setup"><span><b>Set up ${setupYear()}</b><br>Your name, a word for the year, 3 goals and the habits to track. About 2 minutes, every step can be skipped.</span><span class="acts" style="margin:0"><button class="btn ghost" id="setupLater">Not now</button><button class="btn" id="setupGo">Start</button></span></div>` : ''}
     <div class="cards">${cards}</div>
     <div class="banner" id="installBanner" ${deferredInstall ? '' : 'hidden'}><span>Install Life Bot for one-tap access and offline use.</span><button class="lnk" id="installBtn">Install app</button></div>
     <div class="soon">More apps will show up here and in the menu as they're added.</div>`;
@@ -144,6 +222,8 @@ function renderHome() {
     const q = e.target.closest('[data-href]'); if (q) { e.preventDefault(); go(q.dataset.href); return; }
     if (e.target.closest('#installBtn')) install();
     if (e.target.closest('#dbRetry')) location.reload();
+    if (e.target.closest('#setupGo')) setupWizard();
+    if (e.target.closest('#setupLater')) { setProf({ setup: 'later' }); render(true); toast('You can run it any time from Settings'); }
     const sb = e.target.closest('#saveSign'); if (sb) { sb.disabled = true; cloud.signIn().catch(() => {}).finally(() => { if (sb.isConnected) sb.disabled = false; }); }
   };
 }
@@ -213,10 +293,16 @@ async function renderSettings() {
   if (cloud.state.user && Date.now() - teamsAt > 15000) { teamsAt = Date.now(); cloud.refreshMyTeams(); }
   lastShare = sharingHTML();
   main.innerHTML = lastShare + `
+    <div class="sec"><h2>You</h2></div>
+    <div class="set"><h3>Your name</h3><p>Used in the greeting on Home.</p><form id="nmF" class="two"><input class="fld" id="nmI" maxlength="40" value="${esc(prof().name || '')}" placeholder="Your name"><button class="btn ghost">Save</button></form>
+      <button class="lnk" id="setupAgain" style="margin-top:6px">Run the ${setupYear()} setup again</button></div>
     <div class="sec"><h2>Look</h2><p class="sub">Only changes how Life Bot looks on this phone.</p></div>
     <div class="set"><div class="look">
       <button data-theme-pick="pond" aria-pressed="${isPond()}"><i class="lp"></i><b>Pond</b><small>Calm and dark, with the koi pond</small></button>
-      <button data-theme-pick="classic" aria-pressed="${!isPond()}"><i class="lc"></i><b>Classic</b><small>The original teal look, light or dark</small></button></div></div>
+      <button data-theme-pick="classic" aria-pressed="${!isPond()}"><i class="lc"></i><b>Classic</b><small>The original teal look, light or dark</small></button></div>
+      <span class="lbl" style="margin-top:16px">Accent colour</span>
+      <div class="accents">${ACCENTS.map(([k, l]) => `<button data-accent-pick="${k}" aria-pressed="${accent() === k}" class="ac-${k || 'def'}"><i></i><small>${l}</small></button>`).join('')}</div>
+      <div class="row" style="border:0;padding:14px 0 0"><span><b style="color:var(--ink);font-weight:500">Sounds</b><br><small>A soft tick, bloom or coin when you do things</small></span><button class="chip" id="sndT" aria-pressed="${!!prof().sounds}">${prof().sounds ? 'On' : 'Off'}</button></div></div>
     <div class="sec"><h2>Your data</h2><p class="sub">Saved on this phone and, when you’re signed in, in your own Google account (only you can see it).</p></div>
     ${saveStatusHTML()}
     <div class="set"><h3>Storage</h3><p id="stStatus">${esc(where)}</p></div>
@@ -239,13 +325,16 @@ async function renderSettings() {
   main.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return; const id = b.id;
     if (b.dataset.themePick) { setTheme(b.dataset.themePick); toast(b.dataset.themePick === 'pond' ? 'Pond look on' : 'Classic look on'); return; }
+    if (b.dataset.accentPick != null) { setAccent(b.dataset.accentPick); return; }
+    if (id === 'sndT') { const on = !prof().sounds; setProf({ sounds: on }); if (on) play('chime'); renderSettings(); return; }
+    if (id === 'setupAgain') { setupWizard(); return; }
     if (id === 'bDown') download();
     if (id === 'bCopy') { try { await navigator.clipboard.writeText(backupText()); toast('Backup copied'); } catch (err) { const t = $('#rPaste'); t.value = backupText(); t.select(); toast('Select all and copy the text'); } }
     if (id === 'rPasteBtn') restoreText($('#rPaste').value);
     // Apps can also keep a copy in the signed-in account (onlineCopy/deleteOnline); deleting an app's data removes that too.
     const online = apps.filter(a => a.onlineCopy?.());
     const delOnline = async list => { for (const a of list) { try { await a.deleteOnline(); } catch (err) { console.error(a.id, err); toast('Couldn’t delete ' + a.name + '’s online copy. Try again when you’re online.'); return false; } } return true; };
-    if (id === 'eraseBtn') guardedDelete('Erase all data?', 'Every app’s data will be deleted from this phone' + (online.length ? ', along with ' + online.map(a => a.name).join(' and ') + ' saved to your Google account' : '') + '. Download a backup first if you might want it back. Shared items in your team aren’t affected.', 'Erase everything', async () => { if (!(await delOnline(online))) return; await replaceAll({}); apps.forEach(a => sync.covers(a) && sync.forget(a.id)); await initApps(); toast('All data erased'); go('#/'); });
+    if (id === 'eraseBtn') guardedDelete('Erase all data?', 'Every app’s data will be deleted from this phone' + (online.length ? ', along with ' + online.map(a => a.name).join(' and ') + ' saved to your Google account' : '') + '. Download a backup first if you might want it back. Shared items in your team aren’t affected.', 'Erase everything', async () => { if (!(await delOnline(online))) return; if (sync.signedIn()) { try { await sync.deleteOnline(profileApp); } catch (err) {} } await replaceAll({}); [...apps, profileApp].forEach(a => sync.covers(a) && sync.forget(a.id)); await initApps(); toast('All data erased'); go('#/'); });
     if (b.dataset.delapp) { const a = apps.find(x => x.id === b.dataset.delapp); if (a) guardedDelete('Delete ' + a.name + ' data?', 'All of ' + a.name + '’s data on this phone will be deleted' + (a.onlineCopy?.() ? ', including the copy saved to your Google account' : '') + '. Other apps aren’t touched. Download a backup first if you might want it back.', 'Delete ' + a.name + ' data', async () => { if (a.onlineCopy?.() && !(await delOnline([a]))) return; await removeApp(a.id); sync.forget(a.id); try { await a.init(ctxFor(a)); } catch (err) { console.error(a.id, err); } toast(a.name + ' data deleted'); renderSettings(); }); }
     if (id === 'pwSet') setPasswordSheet(pw.has());
     // sharing
@@ -264,6 +353,7 @@ async function renderSettings() {
     if (id === 'cDel') sheet.confirm('Delete ' + cloud.state.team.name + '?', 'Everything shared in this team is removed for all members. Private data on each phone isn’t touched.', 'Delete team', () => cloud.deleteTeam().then(() => toast('Team deleted')));
   };
   main.onsubmit = async e => {
+    if (e.target.id === 'nmF') { e.preventDefault(); setProf({ name: $('#nmI').value.trim() }); toast('Name saved'); return; }
     e.preventDefault(); const btn = e.target.querySelector('button');
     if (e.target.id === 'cCreate') busy(btn, async () => { await cloud.createTeam($('#tName').value || 'Home', apps.filter(a => a.shareable).map(a => a.id)); toast('Team created. Now invite people.'); cloud.refreshMyTeams(); });
     if (e.target.id === 'cJoin') busy(btn, async () => { const n = await cloud.joinTeam($('#jCode').value); sessionStorage.removeItem('lifebot.join'); toast('You joined ' + n); });
@@ -365,7 +455,7 @@ async function boot() {
   await initApps();
   // Apps with `backup` keys are also saved to the signed-in Google account (core/sync.js).
   for (const a of apps) if (sync.covers(a)) { a.onlineCopy = () => sync.signedIn(); a.deleteOnline = () => sync.deleteOnline(a); }
-  sync.setup(apps, async (a, wasRestored) => {
+  sync.setup([...apps, profileApp], async (a, wasRestored) => {
     try { await a.init(ctxFor(a)); } catch (e) { console.error(a.id, e); }
     if (!sheet.isOpen && (route.app === a.id || !route.app)) render(true);
     if (wasRestored) toast(a.name + ' data brought back from your Google account');
