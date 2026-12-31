@@ -2,6 +2,8 @@
 // Exercise follows four tracks (home, walk/run, yoga, gym) that start easy and step up as sessions feel right.
 import { esc, uid, pad, today, dayLabel } from '../../core/ui.js';
 import { TYPES, WARMUP, PROGRAM, DEFAULT_WEEK } from './program.js';
+import { pondInto } from '../../core/pond.js';
+const isPond = () => document.documentElement.dataset.theme === 'pond';
 
 const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const I = {
@@ -44,7 +46,7 @@ const wd = d => (new Date(d + 'T00:00').getDay() + 6) % 7;
 const dateAdd = (d, n) => { const x = new Date(d + 'T00:00'); x.setDate(x.getDate() + n); return x.getFullYear() + '-' + pad(x.getMonth() + 1) + '-' + pad(x.getDate()); };
 
 let S, ctx;
-const ui = { ticks: new Set(), tickDay: '', warm: false, filter: 'all', upcoming: false, act: 'Walk', min: 30 };
+const ui = { ticks: new Set(), tickDay: '', warm: false, filter: 'all', upcoming: false, act: 'Walk', min: 30, pour: false };
 const save = () => ctx.store.set('data', S);
 const blank = () => ({ v: 1, tasks: [], log: {}, ex: {}, week: [...DEFAULT_WEEK], swap: {}, best: 0, todos: [], waterGoal: 8 });
 
@@ -176,7 +178,8 @@ function glass(n, goal) {
 const waterGoal = () => S.waterGoal || 8;
 function waterCard(d) {
   const L = peek(d), n = L.water || 0, g = waterGoal();
-  return `<div class="qs-water"><button class="qs-glassbtn" data-water="1" aria-label="Add a glass of water">${glass(n, g)}</button>
+  const pour = ui.pour; ui.pour = false;
+  return `<div class="qs-water"><button class="qs-glassbtn${pour ? ' pour' : ''}" data-water="1" aria-label="Add a glass of water">${glass(n, g)}</button>
     <div class="t"><b><span class="num">${n}</span> of ${g} glasses</b><small>${n >= g ? `Goal reached · +${WATER_XP} XP` : `Tap the glass after each one · +${WATER_XP} XP at ${g}`}</small>
       <div class="qs-dots">${Array.from({ length: g }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div></div>
     <div class="qs-wbtns"><button class="ib" data-waterless="1" aria-label="Remove a glass" ${n ? '' : 'disabled'}>${I.minus}</button><button class="ib" data-watergoal="1" aria-label="Change water goal">${I.edit}</button></div></div>`;
@@ -232,7 +235,7 @@ function missBanner() {
 function vToday() {
   const d = today(), s = status(d), L = peek(d), type = typeOf(d), tasks = tasksFor(d);
   const tr = type !== 'rest' ? trackOf(type) : null, stg = type !== 'rest' ? stageOf(type) : null;
-  return hero() + `
+  return (isPond() ? '<div id="qsPond"></div>' : '') + hero() + `
       <div class="qs-day">${ring(s.pct, s.perfect)}<div><b>${s.total ? `${s.done} of ${s.total} done` : 'Nothing planned today'}</b>
         <small>${s.perfect ? `Perfect day! +${BONUS} XP earned` : s.total ? `Finish everything for a +${BONUS} XP bonus` : 'Add daily tasks to start earning XP'}</small>${!s.perfect && tasks.some(t => L.t[t.id] == null) ? `<small class="qs-risk">At midnight, unfinished tasks cost −${tasks.filter(t => L.t[t.id] == null).reduce((a, t) => a + missXP(t.xp), 0)} XP</small>` : ''}</div></div>
     </section>
@@ -261,7 +264,7 @@ function taskList(tasks, L) {
       <span class="qs-xp">+${t.xp}</span></button>`;
   };
   return `<div class="chips qs-filter" role="tablist">${tabs.map(([k, l, n]) => `<button class="chip" data-filter="${k}" aria-pressed="${ui.filter === k}">${l} · ${n}</button>`).join('')}</div>
-    ${show.length ? `<div class="qs-list">${show.map(row).join('')}</div>` : `<p class="note">${ui.filter === 'done' ? 'Nothing ticked off yet.' : 'All done for today!'}</p>`}`;
+    ${show.length ? `<div class="qs-list qs-tiles">${show.map(row).join('')}</div>` : `<p class="note">${ui.filter === 'done' ? 'Nothing ticked off yet.' : 'All done for today!'}</p>`}`;
 }
 function todoSection() {
   const list = todosToday(), up = upcoming(), open = list.filter(x => !x.done).length;
@@ -270,6 +273,27 @@ function todoSection() {
     ${list.length ? `<div class="qs-list">${list.map(todoRow).join('')}</div>` : ''}
     ${up.length ? `<button class="qs-upbtn" data-upcoming="1" aria-expanded="${ui.upcoming}">Upcoming · ${up.length} <span>${ui.upcoming ? '▴' : '▾'}</span></button>
       ${ui.upcoming ? `<div class="qs-list">${up.map(x => `<div class="qs-todo"><button class="qs-todotick" data-todoedit="${esc(x.id)}"><span class="qs-when">${esc(dayLabel(x.date))}</span><span class="t">${esc(x.text)}</span></button><button class="qs-todoed" data-todoedit="${esc(x.id)}" aria-label="Edit to-do">${I.edit}</button></div>`).join('')}</div>` : ''}` : ''}`;
+}
+
+// Tick or untick a daily task for today (from the list or a lily pad).
+function tickTask(id, from) {
+  const d = today(), task = S.tasks.find(x => x.id === id); if (!task) return;
+  const before = levelOf(totalXP()), L = day(d), on = L.t[task.id] != null;
+  if (on) delete L.t[task.id]; else L.t[task.id] = task.xp;
+  const perfect = !on && settle(d) === 'perfect'; if (on) settle(d);
+  save();
+  if (!on && from) popXP(from, task.xp + (perfect ? BONUS : 0));
+  celebrate(before, perfect ? `Perfect day! +${BONUS} XP bonus` : !from ? (on ? `${task.name}: unticked` : `${task.name} · +${task.xp} XP`) : null);
+}
+const padsFor = d => { const L = peek(d); return tasksFor(d).map(t => ({ id: t.id, label: t.name, done: L.t[t.id] != null })); };
+function questPond(el) {
+  const slot = el.querySelector('#qsPond'); if (!slot) return;
+  const pads = padsFor(today()), done = pads.filter(p => p.done).length;
+  pondInto(slot, 'quest', {
+    cls: 'pond-hero pond-quest', pads,
+    html: `<div class="pond-txt"><h2>${pads.length ? `${done} of ${pads.length} in bloom` : 'Your pond'}</h2><p>${pads.length ? 'Each lily pad is a daily task. Tap one when it’s done.' : 'Add daily tasks and they appear here as lily pads.'}</p></div>`,
+    onPad: id => { tickTask(id, null); ctx.refresh(); },
+  });
 }
 
 // ---------- Exercise ----------
@@ -561,6 +585,7 @@ export default {
     closeDays(); // the app may have stayed open past midnight
     el.innerHTML = { today: vToday, ex: vEx, health: vHealth, tasks: vTasks, progress: vProgress }[view]();
     if (view === 'health') bindDial(el);
+    if (view === 'today' && isPond()) questPond(el);
     el.onclick = e => {
       const t = e.target, d = today();
       if (t.closest('[data-missok]')) { delete S.notice; save(); ctx.refresh(); return; }
@@ -609,7 +634,7 @@ export default {
         return;
       }
       if (t.closest('[data-water]')) {
-        const before = levelOf(totalXP()), L = day(d); L.water = (L.water || 0) + 1;
+        const before = levelOf(totalXP()), L = day(d); L.water = (L.water || 0) + 1; ui.pour = true;
         const hit = L.water >= waterGoal() && !L.wx; if (hit) L.wx = WATER_XP;
         save(); if (hit) popXP(t.closest('[data-water]'), WATER_XP); ctx.refresh(); celebrate(before, hit ? `Water goal reached · +${WATER_XP} XP` : null); return;
       }
@@ -622,17 +647,7 @@ export default {
         save(); if (first && L.mood) popXP(md, MOOD_XP); ctx.refresh(); celebrate(before, null); return;
       }
       const tk = t.closest('[data-tick]');
-      if (tk) {
-        const task = S.tasks.find(x => x.id === tk.dataset.tick); if (!task) return;
-        const before = levelOf(totalXP()), L = day(d), on = L.t[task.id] != null;
-        if (on) delete L.t[task.id]; else L.t[task.id] = task.xp;
-        const perfect = !on && settle(d) === 'perfect'; if (on) settle(d);
-        save();
-        if (!on) popXP(tk, task.xp + (perfect ? BONUS : 0));
-        ctx.refresh();
-        celebrate(before, perfect ? `Perfect day! +${BONUS} XP bonus` : null);
-        return;
-      }
+      if (tk) { tickTask(tk.dataset.tick, tk); ctx.refresh(); return; }
       const sw = t.closest('[data-swap]'); if (sw) { if (sw.dataset.swap === S.week[wd(d)]) delete S.swap[d]; else S.swap[d] = sw.dataset.swap; settle(d); save(); ctx.refresh(); return; }
       const ex = t.closest('[data-extick]'); if (ex) { const k = ex.dataset.extick; ui.ticks.has(k) ? ui.ticks.delete(k) : ui.ticks.add(k); ex.classList.toggle('on'); ex.querySelector('.qs-check').innerHTML = ui.ticks.has(k) ? I.check : ''; return; }
       if (t.closest('[data-warm]')) { ui.warm = !ui.warm; ctx.refresh(); return; }
@@ -670,6 +685,14 @@ export default {
     };
     el.onchange = e => { const w = e.target.closest('[data-week]'); if (w) { S.week[+w.dataset.week] = w.value; settle(today()); save(); ctx.refresh(); ctx.toast(WD[+w.dataset.week] + ': ' + TYPES[w.value].name); } };
   },
+
+  // For the pond on Home: today's daily tasks as lily pads, plus streak and XP earned today.
+  scene() {
+    if (!S) return {};
+    const d = today();
+    return { pads: padsFor(d), streak: streak(), xpToday: dayXP(peek(d)) };
+  },
+  tapScene(id) { tickTask(id, null); },
 
   summary() {
     if (!S) return {};

@@ -26,6 +26,8 @@ core/app.js         routing, side menu, home, settings, backup/restore
 core/store.js       storage (IndexedDB → localStorage → memory), namespaced per app
 core/ui.js          shared helpers: dates, money, toast, bottom sheets
 core/cloud.js       sign-in, teams, invites and shared items (Firebase)
+core/pond.js        the animated koi pond (Home + Quest Today in the Pond look); pondInto() keeps it alive across re-renders
+core/pond.css       the Pond look (default): dark, frosted glass; Classic = the original look (Settings → Look)
 core/sync.js        online save: apps with `backup: ['data']` are also kept in the signed-in Google account (users/{uid}/{app}/{key})
 core/firebase-config.js  Firebase web config (null = sharing off)
 firestore.rules     security rules to paste into Firebase

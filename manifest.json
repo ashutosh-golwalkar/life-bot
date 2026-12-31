@@ -1,14 +1,14 @@
 {
   "name": "Life Bot",
   "short_name": "Life Bot",
-  "description": "One app for running your life: budget and expenses, a Pokémon card Pokédex, and more apps soon. Works offline, data stays on your phone.",
+  "description": "One app for running your life: budget, Pokémon cards, content planning, daily quests and your year. Works offline.",
   "id": "./",
   "start_url": "./#/",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0b5d63",
-  "theme_color": "#0b5d63",
+  "background_color": "#0d161c",
+  "theme_color": "#0d161c",
   "categories": ["finance", "productivity", "lifestyle", "entertainment"],
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

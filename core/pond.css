@@ -1,0 +1,113 @@
+/* Pond look: dark, calm, frosted glass. Turned on by <html data-theme="pond"> (the default).
+   Classic (the original teal look) is <html data-theme="classic">. Everything here only restyles;
+   app CSS keeps using the same variables. */
+:root[data-theme=pond]{
+  color-scheme:dark;
+  --bg:#0d161c;--ink:#eef3f1;--mute:#9aabb0;--rule:rgb(255 255 255/.09);--card:rgb(255 255 255/.055);
+  --teal:#a9bcff;--band:transparent;--on-teal:#101a3a;--red:#ff9585;
+  --glass:rgb(20 31 39/.62);--glass-hi:rgb(255 255 255/.08);--edge:rgb(255 255 255/.09);
+  --lily:#7fc98c;--gold:#f6c445;
+  --serif:"Instrument Serif","Libre Caslon Text",Georgia,serif;
+}
+[data-theme=pond] body{
+  background:
+    radial-gradient(900px 520px at 0% -8%,rgb(43 92 104/.55),transparent 62%),
+    radial-gradient(800px 480px at 105% 4%,rgb(70 58 120/.42),transparent 60%),
+    radial-gradient(700px 600px at 50% 110%,rgb(24 64 58/.45),transparent 65%),
+    #0d161c;
+  background-attachment:fixed;
+}
+[data-theme=pond] h1,[data-theme=pond] h2,[data-theme=pond] h3{letter-spacing:.2px}
+[data-theme=pond] .sec h2{font-size:28px}
+[data-theme=pond] .panel h3{font-size:28px}
+
+/* header + tabs: floating glass */
+[data-theme=pond] .top{background:rgb(13 22 28/.62);backdrop-filter:blur(16px) saturate(1.3);-webkit-backdrop-filter:blur(16px) saturate(1.3);border-bottom:1px solid var(--edge)}
+[data-theme=pond] .top h1{font-size:26px}
+[data-theme=pond] .tabs{left:12px;right:12px;bottom:calc(10px + var(--bot));padding:4px;border:1px solid var(--edge);border-radius:24px;background:rgb(18 28 35/.72);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);box-shadow:0 12px 32px rgb(0 0 0/.35);max-width:616px;margin:0 auto}
+[data-theme=pond] .tabs a{min-height:52px;border-radius:20px;transition:background .2s,color .2s}
+[data-theme=pond] .tabs a[aria-current=page]{background:rgb(169 188 255/.13)}
+[data-theme=pond] body.has-tabs main{padding-bottom:calc(110px + var(--bot))}
+[data-theme=pond] .toast{bottom:calc(92px + var(--bot))}
+[data-theme=pond] .dpanel{background:rgb(14 23 30/.96);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-right:1px solid var(--edge)}
+[data-theme=pond] .dlink[aria-current=page]{background:rgb(169 188 255/.12)}
+[data-theme=pond] .dlink .ico{background:rgb(255 255 255/.06)}
+
+/* glass surfaces */
+[data-theme=pond] .acard,[data-theme=pond] .banner,[data-theme=pond] .soon{background:var(--glass);border:1px solid var(--edge);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 10px 30px rgb(0 0 0/.25)}
+[data-theme=pond] .acard{border-radius:22px;transition:transform .2s}
+[data-theme=pond] .acard:active{transform:scale(.985)}
+[data-theme=pond] .acard .hd .ico{background:rgb(169 188 255/.16);color:var(--teal)}
+[data-theme=pond] .acard .meter{background:rgb(255 255 255/.08)}
+[data-theme=pond] .acard .meter i{background:linear-gradient(90deg,#7fc98c,#b4e6a8)}
+[data-theme=pond] .acard .quick span{background:rgb(255 255 255/.07)}
+[data-theme=pond] .acard .v{font-size:clamp(34px,10vw,44px)}
+[data-theme=pond] .panel{background:rgb(17 27 34/.97);border:1px solid var(--edge);border-bottom:0;border-radius:26px 26px 0 0;box-shadow:0 -10px 40px rgb(0 0 0/.4)}
+[data-theme=pond] .sheet{background:rgb(3 8 12/.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+[data-theme=pond] .fld{background:rgb(255 255 255/.05);border-color:var(--edge)}
+[data-theme=pond] .chip{background:rgb(255 255 255/.05);border-color:var(--edge)}
+[data-theme=pond] .chip[aria-pressed=true]{background:var(--teal);border-color:var(--teal);color:var(--on-teal)}
+[data-theme=pond] .btn{box-shadow:0 6px 18px rgb(169 188 255/.18)}
+[data-theme=pond] .btn.ghost{background:rgb(255 255 255/.08);box-shadow:none}
+[data-theme=pond] .btn.danger{box-shadow:none}
+[data-theme=pond] .empty{border-color:var(--edge);background:rgb(255 255 255/.03);border-radius:20px}
+
+/* app heroes become rounded glass cards */
+[data-theme=pond] .sp-hero,[data-theme=pond] .pd-hero,[data-theme=pond] .ct-hero,[data-theme=pond] .qs-hero{
+  margin:12px 16px 0;padding:16px;border-radius:24px;border:1px solid var(--edge);
+  background:linear-gradient(155deg,rgb(255 255 255/.10),rgb(255 255 255/.03) 60%),rgb(20 31 39/.55);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 12px 34px rgb(0 0 0/.28)}
+[data-theme=pond] .sp-strip{background:none;padding-top:6px}
+[data-theme=pond] .sp-bar,[data-theme=pond] .pd-bar,[data-theme=pond] .qs-xpbar{background:rgb(255 255 255/.10)}
+[data-theme=pond] .sp-bar i,[data-theme=pond] .pd-bar i{background:linear-gradient(90deg,#7fc98c,#c6efb5)}
+[data-theme=pond] .sp-kpis{background:var(--edge);border-color:var(--edge);border-radius:18px;overflow:hidden;margin:16px 16px 0}
+[data-theme=pond] .sp-kpis div{background:rgb(20 31 39/.85)}
+[data-theme=pond] .qs-day{background:rgb(255 255 255/.07)}
+
+/* home: the pond */
+.pond-hero{position:relative;margin:10px 12px 0;height:clamp(250px,44vh,360px);border-radius:28px;overflow:hidden;border:1px solid var(--edge);box-shadow:0 18px 44px rgb(0 0 0/.4);isolation:isolate;background:#16465a}
+.pond-cv{position:absolute;inset:0;display:block;z-index:0;cursor:pointer}
+.pond-txt{position:absolute;left:18px;right:18px;top:16px;z-index:1;pointer-events:none;color:#fff;text-shadow:0 2px 14px rgb(0 0 0/.45)}
+.pond-txt h2{font-family:var(--serif);font-size:clamp(34px,10vw,46px);line-height:1}
+.pond-txt p{margin:6px 0 0;font-size:13px;opacity:.9}
+.pond-chips{position:absolute;right:12px;top:12px;z-index:1;display:flex;gap:6px;pointer-events:none}
+.pond-chips span{display:inline-flex;align-items:center;gap:4px;padding:5px 10px;border-radius:14px;background:rgb(10 20 28/.5);border:1px solid rgb(255 255 255/.14);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:#fff;font-size:12px;font-weight:600}
+.pond-hint{position:absolute;left:0;right:0;bottom:10px;z-index:1;text-align:center;font-size:12px;color:rgb(255 255 255/.8);pointer-events:none;text-shadow:0 1px 6px rgb(0 0 0/.5)}
+.pond-txt + .pond-chips{top:auto;bottom:34px;right:auto;left:16px}
+[data-theme=pond] .hello{display:none}
+[data-theme=pond] .cards{margin-top:0}
+.pond-quest{height:200px;margin:10px 16px 0;border-radius:24px}
+.pond-quest .pond-txt h2{font-size:26px}
+
+/* Quest: daily tasks as tiles */
+[data-theme=pond] .qs-list.qs-tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+[data-theme=pond] .qs-tiles .qs-task{flex-direction:column;align-items:stretch;gap:10px;padding:14px;border-radius:20px;min-height:150px;position:relative;background:linear-gradient(160deg,rgb(255 255 255/.08),rgb(255 255 255/.025));border:1px solid var(--edge)}
+[data-theme=pond] .qs-tiles .qs-task.on{background:linear-gradient(160deg,rgb(127 201 140/.20),rgb(127 201 140/.05));border-color:rgb(127 201 140/.35)}
+[data-theme=pond] .qs-tiles .qs-task .t{display:flex;flex-direction:column;justify-content:flex-end;flex:1;font-size:15px;font-weight:600;line-height:1.25}
+[data-theme=pond] .qs-tiles .qs-task.on .t{text-decoration:none;color:var(--ink)}
+[data-theme=pond] .qs-tiles .qs-xp{position:absolute;top:14px;right:12px}
+[data-theme=pond] .qs-tiles .qs-tstreak{flex-wrap:wrap;gap:6px}
+[data-theme=pond] .qs-check{border-radius:50%;border-color:rgb(255 255 255/.22)}
+[data-theme=pond] .qs-task.on .qs-check{background:var(--lily);border-color:var(--lily);color:#0f2a19}
+[data-theme=pond] .qs-task.on .qs-check{animation:pondpop .35s cubic-bezier(.3,1.7,.5,1)}
+@keyframes pondpop{from{transform:scale(.6)}}
+[data-theme=pond] .qs-xp{color:#ffd77a;background:rgb(246 196 69/.14)}
+[data-theme=pond] .qs-wcard{background:linear-gradient(150deg,color-mix(in srgb,var(--tc) 24%,transparent),rgb(255 255 255/.03));border-color:color-mix(in srgb,var(--tc) 40%,transparent);border-radius:22px}
+[data-theme=pond] .qs-task,[data-theme=pond] .qs-trow,[data-theme=pond] .qs-track,[data-theme=pond] .qs-todo,[data-theme=pond] .qs-moodcard,[data-theme=pond] .qs-hcard,[data-theme=pond] .qs-card{border:1px solid var(--edge)}
+[data-theme=pond] .qs-mood{background:rgb(255 255 255/.05)}
+[data-theme=pond] .qs-water{background:linear-gradient(160deg,rgb(95 180 232/.20),rgb(95 180 232/.05));border:1px solid rgb(95 180 232/.25)}
+/* water: a short pour when a glass is added */
+.qs-glassbtn{position:relative}
+.qs-glassbtn.pour::before{content:"";position:absolute;left:50%;top:-14px;width:5px;margin-left:-2px;height:44px;border-radius:3px;background:linear-gradient(#bfe6ff,#5fb4e8);transform-origin:top;animation:pour .6s ease-out forwards}
+@keyframes pour{0%{transform:scaleY(0);opacity:1}55%{transform:scaleY(1);opacity:1}100%{transform:scaleY(1) translateY(30px);opacity:0}}
+.qs-glassbtn.pour .qs-glass{animation:slosh .7s ease-out}
+@keyframes slosh{30%{transform:rotate(-4deg)}60%{transform:rotate(3deg)}}
+
+/* settings: look picker */
+.look{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.look button{display:grid;gap:8px;padding:10px;border-radius:18px;border:2px solid var(--rule);background:var(--card);text-align:left;color:inherit}
+.look button[aria-pressed=true]{border-color:var(--teal)}
+.look i{display:block;height:64px;border-radius:12px}
+.look .lp{background:radial-gradient(circle at 30% 70%,#6aa97a 0 12%,transparent 13%),radial-gradient(circle at 70% 45%,#f2a7bd 0 7%,#6aa97a 8% 16%,transparent 17%),linear-gradient(160deg,#7fc1cf,#2c7189 50%,#15304d)}
+.look .lc{background:linear-gradient(#0b5d63 0 40%,#f3f6f6 40%)}
+.look b{font-size:15px}.look small{color:var(--mute);font-size:12px}

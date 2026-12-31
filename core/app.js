@@ -4,8 +4,9 @@ import { openStore, scoped, dumpAll, replaceAll, removeApp, storeMode, isPersist
 import { $, esc, toast, sheet, today, initials } from './ui.js';
 import * as cloud from './cloud.js';
 import * as sync from './sync.js';
+import { pondInto } from './pond.js';
 
-const VERSION = '2.18.0';
+const VERSION = '2.19.0';
 const main = $('#main'), tabsEl = $('#tabs'), drawer = $('#drawer');
 const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -87,8 +88,33 @@ let sx = null;
 addEventListener('touchstart', e => { const x = e.touches[0].clientX; sx = (drawer.hidden && x < 24) || !drawer.hidden ? x : null; }, { passive: true });
 addEventListener('touchend', e => { if (sx == null) return; const dx = e.changedTouches[0].clientX - sx; if (drawer.hidden && dx > 60) openDrawer(true); else if (!drawer.hidden && dx < -60) openDrawer(false); sx = null; }, { passive: true });
 
+// ---------- look ----------
+// Pond (default) or Classic. Kept per device; index.html applies it before the first paint.
+const THEME_KEY = 'lifebot.theme';
+const isPond = () => document.documentElement.dataset.theme === 'pond';
+function setTheme(t) {
+  try { localStorage.setItem(THEME_KEY, t); } catch (e) {}
+  document.documentElement.dataset.theme = t;
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', t === 'pond' ? '#0d161c' : '#0b5d63');
+  render(true);
+}
+
 // ---------- home ----------
 let deferredInstall = null;
+// The pond at the top of Home: one lily pad per daily task today (from any app with scene()), blooming when done.
+function homePond(greet, date) {
+  const slot = $('#pondSlot'); if (!slot) return;
+  const src = apps.find(a => a.scene), sc = src?.scene() || {};
+  const pads = sc.pads || [], done = pads.filter(p => p.done).length, word = apps.find(a => a.word)?.word?.();
+  const chips = [sc.streak != null ? `<span>🔥 ${sc.streak} day${sc.streak === 1 ? '' : 's'}</span>` : '', sc.xpToday != null ? `<span>✦ ${sc.xpToday} XP today</span>` : ''].join('');
+  pondInto(slot, 'home', {
+    pads,
+    html: `<div class="pond-txt"><h2>${esc(greet)}</h2><p>${esc(date)}${word ? ` · word of the year: <i>${esc(word)}</i>` : ''}</p></div>
+      ${chips ? `<div class="pond-chips">${chips}</div>` : ''}
+      <div class="pond-hint">${pads.length ? (done === pads.length ? 'Every lily is in bloom today 🌸' : `${done} of ${pads.length} in bloom · tap a lily pad when it’s done`) : 'Add daily tasks in Quest to grow lily pads'}</div>`,
+    onPad: id => { src.tapScene?.(id); render(true); },
+  });
+}
 function renderHome() {
   const h = new Date().getHours();
   const greet = h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
@@ -106,11 +132,13 @@ function renderHome() {
   }).join('');
   main.innerHTML = `
     <section class="hello"><p>${esc(date)}</p><h2>${greet}</h2></section>
+    ${isPond() ? '<div id="pondSlot"></div>' : ''}
     ${storeMode() !== 'idb' && 'indexedDB' in window ? `<div class="banner warn" id="dbWarn"><span><b>Your saved data may not be showing.</b><br>Life Bot couldn’t open its database on this phone. Close Life Bot completely, then open it again. Don’t add anything until your data is back, and don’t clear the app’s storage.</span><button class="btn" id="dbRetry">Try again</button></div>` : ''}
     ${saveBanner()}
     <div class="cards">${cards}</div>
     <div class="banner" id="installBanner" ${deferredInstall ? '' : 'hidden'}><span>Install Life Bot for one-tap access and offline use.</span><button class="lnk" id="installBtn">Install app</button></div>
     <div class="soon">More apps will show up here and in the menu as they're added.</div>`;
+  if (isPond()) homePond(greet, date);
   main.onclick = e => {
     const q = e.target.closest('[data-href]'); if (q) { e.preventDefault(); go(q.dataset.href); return; }
     if (e.target.closest('#installBtn')) install();
@@ -184,6 +212,10 @@ async function renderSettings() {
   if (cloud.state.user && Date.now() - teamsAt > 15000) { teamsAt = Date.now(); cloud.refreshMyTeams(); }
   lastShare = sharingHTML();
   main.innerHTML = lastShare + `
+    <div class="sec"><h2>Look</h2><p class="sub">Only changes how Life Bot looks on this phone.</p></div>
+    <div class="set"><div class="look">
+      <button data-theme-pick="pond" aria-pressed="${isPond()}"><i class="lp"></i><b>Pond</b><small>Calm and dark, with the koi pond</small></button>
+      <button data-theme-pick="classic" aria-pressed="${!isPond()}"><i class="lc"></i><b>Classic</b><small>The original teal look, light or dark</small></button></div></div>
     <div class="sec"><h2>Your data</h2><p class="sub">Saved on this phone and, when you’re signed in, in your own Google account (only you can see it).</p></div>
     ${saveStatusHTML()}
     <div class="set"><h3>Storage</h3><p id="stStatus">${esc(where)}</p></div>
@@ -205,6 +237,7 @@ async function renderSettings() {
   const busy = async (btn, fn) => { if (btn) btn.disabled = true; try { await fn(); } catch (e) {} finally { if (btn?.isConnected) btn.disabled = false; } };
   main.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return; const id = b.id;
+    if (b.dataset.themePick) { setTheme(b.dataset.themePick); toast(b.dataset.themePick === 'pond' ? 'Pond look on' : 'Classic look on'); return; }
     if (id === 'bDown') download();
     if (id === 'bCopy') { try { await navigator.clipboard.writeText(backupText()); toast('Backup copied'); } catch (err) { const t = $('#rPaste'); t.value = backupText(); t.select(); toast('Select all and copy the text'); } }
     if (id === 'rPasteBtn') restoreText($('#rPaste').value);
