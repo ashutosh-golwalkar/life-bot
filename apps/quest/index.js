@@ -16,7 +16,13 @@ const I = {
   lock: svg('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'),
   edit: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/>'),
   minus: svg('<path d="M5 12h14"/>'),
+  heart: svg('<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>'),
+  x: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
 };
+// Health: steps goal gives XP like water; sleep is just tracked. Quick workouts count as the day's workout.
+const STEPS_XP = 10;
+const ACTS = ['Walk', 'Run', 'Gym', 'Yoga', 'Pilates', 'Dance', 'Cycle', 'Swim', 'Sport', 'Other'];
+const MINS = [15, 20, 30, 45, 60, 90];
 // Extras that sit outside the day total (they never change the streak, perfect-day bonus or midnight penalty).
 const TODO_XP = 5, MOOD_XP = 5, WATER_XP = 10;
 const MOODS = [[5, '😄', 'Great'], [4, '🙂', 'Good'], [3, '😐', 'Okay'], [2, '😕', 'Low'], [1, '😣', 'Rough']];
@@ -38,7 +44,7 @@ const wd = d => (new Date(d + 'T00:00').getDay() + 6) % 7;
 const dateAdd = (d, n) => { const x = new Date(d + 'T00:00'); x.setDate(x.getDate() + n); return x.getFullYear() + '-' + pad(x.getMonth() + 1) + '-' + pad(x.getDate()); };
 
 let S, ctx;
-const ui = { ticks: new Set(), tickDay: '', warm: false, filter: 'all', upcoming: false };
+const ui = { ticks: new Set(), tickDay: '', warm: false, filter: 'all', upcoming: false, act: 'Walk', min: 30 };
 const save = () => ctx.store.set('data', S);
 const blank = () => ({ v: 1, tasks: [], log: {}, ex: {}, week: [...DEFAULT_WEEK], swap: {}, best: 0, todos: [], waterGoal: 8 });
 
@@ -64,8 +70,8 @@ function settle(d) {
   return '';
 }
 const sumv = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
-// t: daily tasks, w: workout, b: perfect-day bonus, td: to-dos ticked that day, mx: mood, wx: water goal reached
-const dayXP = L => sumv(L.t) + (L.w?.xp || 0) + (L.b || 0) + sumv(L.td) + (L.mx || 0) + (L.wx || 0);
+// t: daily tasks, w: workout, b: perfect-day bonus, td: to-dos ticked that day, mx: mood, wx: water goal, sx: steps goal
+const dayXP = L => sumv(L.t) + (L.w?.xp || 0) + (L.b || 0) + sumv(L.td) + (L.mx || 0) + (L.wx || 0) + (L.sx || 0);
 const lostXP = L => (L.miss || []).reduce((a, m) => a + m.xp, 0);
 // Day by day: what you earned minus what missed tasks cost. XP never drops below 0.
 const totalXP = () => Object.keys(S.log).sort().reduce((x, d) => Math.max(0, x + dayXP(S.log[d]) - lostXP(S.log[d])), 0);
@@ -276,7 +282,7 @@ function vEx() {
     const items = PROGRAM.yoga[0].items.slice(0, 4);
     body = `<div class="qs-card" style="--tc:${TYPES.rest.color}"><h3>Rest day</h3><p class="sub">Recovery is part of getting fitter. If you feel like moving, try this gentle 10-minute stretch.</p>
       ${items.map((x, i) => exRow(x, 'r' + i)).join('')}
-      ${L.w ? `<p class="qs-donemsg">${I.check} Stretched today · +${REST_XP} XP <button class="lnk" data-undo="1">Undo</button></p>` : `<button class="btn wide" data-restdone="1">I stretched · +${REST_XP} XP</button>`}</div>`;
+      ${L.w?.type === 'quick' ? `<p class="qs-donemsg">${I.check} Counted: ${esc(quickText(L))} (logged on Health) · +${L.w.xp} XP</p>` : L.w ? `<p class="qs-donemsg">${I.check} Stretched today · +${REST_XP} XP <button class="lnk" data-undo="1">Undo</button></p>` : `<button class="btn wide" data-restdone="1">I stretched · +${REST_XP} XP</button>`}</div>`;
   } else {
     const tr = trackOf(type), stg = stageOf(type), n = PROGRAM[type].length;
     body = `<div class="qs-card" style="--tc:${TYPES[type].color}">
@@ -286,7 +292,8 @@ function vEx() {
       ${stg.note ? `<p class="note" style="margin:8px 0 0">${esc(stg.note)}</p>` : ''}
       ${type === 'home' || type === 'gym' ? `<button class="qs-warm" data-warm="1" aria-expanded="${ui.warm}">Warm-up first · 3 min <span>${ui.warm ? '▴' : '▾'}</span></button>${ui.warm ? WARMUP.map((x, i) => exRow(x, 'w' + i)).join('') : ''}` : ''}
       <div class="qs-exlist">${stg.items.map((x, i) => exRow(x, i)).join('')}</div>
-      ${L.w ? `<p class="qs-donemsg">${I.check} Done today · +${L.w.xp} XP · felt ${({ easy: 'too easy', right: 'just right', hard: 'too hard' })[L.w.rating]} <button class="lnk" data-undo="1">Undo</button></p>`
+      ${L.w?.type === 'quick' ? `<p class="qs-donemsg">${I.check} Today’s workout: ${esc(quickText(L))} (logged on Health) · +${L.w.xp} XP</p><button class="btn ghost wide" data-finish="1">I did this workout too · moves your stage, no extra XP</button>`
+        : L.w ? `<p class="qs-donemsg">${I.check} Done today · +${L.w.xp} XP · felt ${({ easy: 'too easy', right: 'just right', hard: 'too hard' })[L.w.rating]} <button class="lnk" data-undo="1">Undo</button></p>`
         : `<button class="btn wide" data-finish="1">I did this workout · +${workoutXP(tr.stage)} XP</button>`}</div>`;
   }
   const tracks = ['home', 'walk', 'yoga', 'gym'].map(k => { const t = trackOf(k), n = PROGRAM[k].length; return `<button class="qs-track" data-track="${k}" style="--tc:${TYPES[k].color}"><span class="t"><b>${TYPES[k].name}</b><small>Stage ${t.stage + 1} of ${n}: ${esc(PROGRAM[k][t.stage].name)} · ${t.done} session${t.done === 1 ? '' : 's'}</small></span><span class="qs-tbar"><i style="width:${(t.stage + Math.min(t.pts, 3) / 3) / n * 100}%"></i></span></button>`; }).join('');
@@ -312,7 +319,7 @@ function finishSheet() {
       const r = e.target.closest('[data-rate]'); if (!r) return;
       ctx.sheet.close();
       const before = levelOf(totalXP()), snap = JSON.stringify({ t: tr, L: S.log[d] || null });
-      const xp = workoutXP(tr.stage);
+      const prev = peek(d).w, xp = prev?.type === 'quick' ? prev.xp : workoutXP(tr.stage); // one workout XP a day
       day(d).w = { type, stage: tr.stage, rating: r.dataset.rate, xp, at: Date.now() };
       tr.done++;
       const rate = r.dataset.rate; let msg = `Workout done · +${xp} XP`;
@@ -333,6 +340,118 @@ function stageSheet(type) {
     <div class="acts"><button class="btn ghost" data-close>Close</button></div>`, el => {
     el.onclick = e => { const b = e.target.closest('[data-stage]'); if (!b) return; tr.stage = +b.dataset.stage; tr.pts = 0; tr.hard = 0; save(); ctx.sheet.close(); ctx.refresh(); ctx.toast(`${TYPES[type].name}: stage ${tr.stage + 1}`); };
   });
+}
+
+// ---------- Health ----------
+const sleepGoal = () => S.sleepGoal || 8, stepGoal = () => S.stepGoal || 8000, wkGoal = () => S.wkGoal || 3;
+const fmtH = h => (h % 1 ? h.toFixed(1).replace('.5', '½').replace('.0', '') : h) + ' h';
+const quickText = L => { const q = (L.qw || []).find(x => x.id === L.w?.ref) || {}; return `${q.act || 'Workout'} ${q.min || ''} min`.trim(); };
+// Quick workouts live in log[day].qw. The first one on a day without a workout becomes the day's workout (L.w),
+// worth the same XP as today's program workout (or the stretch on a rest day). It never moves a stage.
+function quickXP(d) { const type = typeOf(d); return type === 'rest' ? REST_XP : workoutXP(trackOf(type).stage); }
+function promoteQuick(d) {
+  const L = peek(d); if (L.w || !L.qw?.length) return;
+  const q = L.qw[0]; day(d).w = { type: 'quick', ref: q.id, xp: quickXP(d), at: q.at };
+}
+const mondayOf = d => dateAdd(d, -wd(d));
+function weekWorkouts(d = today()) {
+  const out = [];
+  for (let i = 0, m = mondayOf(d); i < 7; i++) {
+    const x = dateAdd(m, i), L = peek(x);
+    if (L.w && PROGRAM[L.w.type]) out.push({ d: x, label: TYPES[L.w.type].name, min: PROGRAM[L.w.type][L.w.stage]?.min });
+    for (const q of L.qw || []) out.push({ d: x, id: q.id, label: q.act, min: q.min });
+  }
+  return out;
+}
+function dial(h) {
+  // half circle: 4 h on the left, 12 h on the right
+  const f = (Math.min(12, Math.max(4, h || 4)) - 4) / 8, a = Math.PI * (1 - f), cx = 100, cy = 100, r = 80;
+  const x = cx + r * Math.cos(a), y = cy - r * Math.sin(a);
+  const g = (sleepGoal() - 4) / 8, ga = Math.PI * (1 - g);
+  return `<svg class="qs-dial" viewBox="0 0 200 118" data-dial="1" role="slider" aria-label="Hours slept" aria-valuemin="4" aria-valuemax="12" aria-valuenow="${h || 0}" tabindex="0">
+    <path d="M20 100a80 80 0 0 1 160 0" class="trk"/>
+    ${h ? `<path d="M20 100A80 80 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)}" class="val"/>` : ''}
+    <line x1="${(cx + 68 * Math.cos(ga)).toFixed(1)}" y1="${(cy - 68 * Math.sin(ga)).toFixed(1)}" x2="${(cx + 92 * Math.cos(ga)).toFixed(1)}" y2="${(cy - 92 * Math.sin(ga)).toFixed(1)}" class="goal"/>
+    <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="11" class="knob${h ? '' : ' off'}"/>
+    <text x="20" y="116" class="lb">4h</text><text x="180" y="116" class="lb" text-anchor="end">12h</text></svg>`;
+}
+function stepRing(n) {
+  const c = 2 * Math.PI * 44, f = Math.min(1, n / stepGoal());
+  return `<svg class="qs-sring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="44"/><circle cx="50" cy="50" r="44" style="stroke-dasharray:${c};stroke-dashoffset:${c * (1 - f)}"/></svg>`;
+}
+function weekChart(d) {
+  const m = mondayOf(d);
+  return WD.map((w, i) => {
+    const x = dateAdd(m, i), L = peek(x), sl = L.sleep || 0, wa = L.water || 0;
+    return `<div class="qs-wc${x === d ? ' today' : ''}"><div class="bars"><i class="sl" style="height:${Math.min(1, sl / 12) * 100}%" title="${sl ? fmtH(sl) : ''}"></i><i class="wa" style="height:${Math.min(1, wa / waterGoal()) * 100}%"></i></div><small>${w[0]}</small></div>`;
+  }).join('');
+}
+function vHealth() {
+  const d = today(), L = peek(d), steps = L.steps || 0, wk = weekWorkouts(d), m = mondayOf(d);
+  const wl = wk.length, c = 2 * Math.PI * 40, wf = Math.min(1, wl / wkGoal());
+  const avgSleep = (() => { const v = [0, 1, 2, 3, 4, 5, 6].map(i => peek(dateAdd(m, i)).sleep).filter(Boolean); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; })();
+  return `<div class="sec"><h2>Health</h2><p class="sub">${dayLabel(d, { weekday: 'long' })} · <button class="lnk" data-hgoals="1">Goals</button></p></div>
+    <div class="qs-hgrid">
+      <div class="qs-hcard"><div class="hd"><b>Sleep</b><small>last night · drag the dial</small></div>
+        <div class="qs-dialwrap" id="qsDial">${dial(L.sleep)}</div>
+        <div class="qs-sleeprow"><button class="ib" data-sleep="-0.5" aria-label="Less sleep">${I.minus}</button><span><b class="num" id="qsSl">${L.sleep ? fmtH(L.sleep) : '–'}</b><small>goal ${fmtH(sleepGoal())}</small></span><button class="ib" data-sleep="0.5" aria-label="More sleep">${I.plus}</button></div></div>
+      <div class="qs-hcard"><div class="hd"><b>Steps</b><small>${steps >= stepGoal() ? `goal reached · +${STEPS_XP} XP` : `+${STEPS_XP} XP at ${stepGoal().toLocaleString('en-IN')}`}</small></div>
+        <div class="qs-steps"><div class="qs-sringwrap">${stepRing(steps)}<span><b class="num">${steps.toLocaleString('en-IN')}</b><small>of ${stepGoal().toLocaleString('en-IN')}</small></span></div>
+        <div class="qs-sbtns"><button class="btn" data-steps="1000">+ 1,000</button><button class="btn ghost" data-stepset="1">Enter</button>${steps ? '<button class="lnk" data-stepreset="1">Reset</button>' : ''}</div></div>
+        <p class="note" style="margin:8px 0 0">Copy the number from your phone’s step counter. Life Bot can’t read it by itself.</p></div>
+    </div>
+    <div class="sec"><h2>Water</h2></div>${waterCard(d)}
+    <div class="sec"><h2>This week</h2><p class="sub">${avgSleep ? `Sleep averages ${fmtH(Math.round(avgSleep * 2) / 2)}` : 'Sleep and water, Monday to Sunday'}</p></div>
+    <div class="qs-week7">${weekChart(d)}</div>
+    <div class="qs-legend"><span><i class="qs-lg sl"></i>Sleep</span><span><i class="qs-lg wa"></i>Water</span></div>
+    <div class="sec"><h2>Workouts</h2><p class="sub">Goal: ${wkGoal()} a week · any of these counts as today’s Quest workout</p></div>
+    <div class="qs-hcard qs-wlog" style="margin:0 16px">
+      <div class="qs-wtop"><div class="qs-wring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="40"/><circle cx="50" cy="50" r="40" style="stroke-dasharray:${c};stroke-dashoffset:${c * (1 - wf)}"/></svg><span><b class="num">${wl}</b><small>this week</small></span></div>
+        <div class="qs-wpick"><div class="chips">${ACTS.map(a => `<button class="chip" data-wact="${a}" aria-pressed="${ui.act === a}">${a}</button>`).join('')}</div>
+        <div class="chips">${MINS.map(n => `<button class="chip" data-min="${n}" aria-pressed="${ui.min === n}">${n} min</button>`).join('')}</div></div></div>
+      <button class="btn wide" data-logw="1">Log ${esc(ui.act.toLowerCase())} · ${ui.min} min${L.w ? '' : ` · +${quickXP(d)} XP`}</button>
+      ${L.w ? `<p class="note" style="margin:6px 0 0">Today’s workout is already done, so this is saved without extra XP.</p>` : ''}
+      ${wk.length ? `<div class="qs-wlist">${wk.map(w => `<span class="qs-wi">${esc(WD[wd(w.d)])} · ${esc(w.label)}${w.min ? ' ' + w.min + 'm' : ''}${w.id ? `<button data-delq="${esc(w.d)}|${esc(w.id)}" aria-label="Remove">${I.x}</button>` : ''}</span>`).join('')}</div>` : ''}
+    </div>`;
+}
+function hGoalsSheet() {
+  ctx.sheet.open(`<h3>Health goals</h3><form id="hgF">
+    <label class="lbl" for="hgS">Sleep (hours a night)</label><input class="fld" id="hgS" type="number" min="4" max="12" step="0.5" value="${sleepGoal()}">
+    <label class="lbl" for="hgT">Steps a day</label><input class="fld" id="hgT" type="number" min="1000" max="50000" step="500" value="${stepGoal()}">
+    <label class="lbl" for="hgW">Workouts a week</label><input class="fld" id="hgW" type="number" min="1" max="14" step="1" value="${wkGoal()}">
+    <p class="note" style="margin:6px 0 0">Water goal: change it with the pencil on the water card.</p>
+    <div class="acts"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Save</button></div></form>`, el => {
+    el.querySelector('#hgF').onsubmit = e => {
+      e.preventDefault();
+      const num = (id, lo, hi, def) => { const v = +el.querySelector(id).value; return v >= lo && v <= hi ? v : def; };
+      S.sleepGoal = Math.round(num('#hgS', 4, 12, 8) * 2) / 2; S.stepGoal = Math.round(num('#hgT', 1000, 50000, 8000)); S.wkGoal = Math.round(num('#hgW', 1, 14, 3));
+      const L = S.log[today()]; if (L) { if ((L.steps || 0) >= S.stepGoal) L.sx ||= STEPS_XP; else delete L.sx; }
+      save(); ctx.sheet.close(); ctx.refresh(); ctx.toast('Health goals saved');
+    };
+  });
+}
+function setSteps(n, el) {
+  const d = today(), before = levelOf(totalXP()), L = day(d);
+  L.steps = Math.max(0, Math.min(200000, Math.round(n)));
+  const hit = L.steps >= stepGoal() && !L.sx; if (hit) L.sx = STEPS_XP; if (L.steps < stepGoal()) delete L.sx;
+  save(); if (hit) popXP(el, STEPS_XP); ctx.refresh(); celebrate(before, hit ? `Steps goal reached · +${STEPS_XP} XP` : null);
+}
+function setSleep(h) { const L = day(today()); h = Math.round(Math.min(12, Math.max(4, h)) * 2) / 2; L.sleep = h; save(); }
+// Drag the sleep dial: angle from the centre of the half circle → 4–12 h, in half hours.
+function bindDial(el) {
+  const wrap = el.querySelector('#qsDial'); if (!wrap) return;
+  const hours = e => {
+    const svg = wrap.querySelector('svg'), r = svg.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width * 200 - 100, y = 100 - (e.clientY - r.top) / r.height * 118;
+    let a = Math.atan2(Math.max(0, y), x); // 0 (right) … π (left)
+    return Math.round((4 + 8 * (1 - a / Math.PI)) * 2) / 2;
+  };
+  let drag = false, val = null;
+  const show = h => { wrap.innerHTML = dial(h); const t = el.querySelector('#qsSl'); if (t) t.textContent = fmtH(h); };
+  wrap.onpointerdown = e => { drag = true; wrap.setPointerCapture?.(e.pointerId); val = hours(e); show(val); e.preventDefault(); };
+  wrap.onpointermove = e => { if (!drag) return; const h = hours(e); if (h !== val) { val = h; show(h); } };
+  wrap.onpointerup = wrap.onpointercancel = () => { if (!drag) return; drag = false; if (val != null) { setSleep(val); ctx.toast('Sleep: ' + fmtH(val)); } };
+  wrap.onkeydown = e => { const k = { ArrowRight: 0.5, ArrowUp: 0.5, ArrowLeft: -0.5, ArrowDown: -0.5 }[e.key]; if (!k) return; e.preventDefault(); const h = (peek(today()).sleep || sleepGoal()) + k; setSleep(h); show(peek(today()).sleep); };
 }
 
 function waterGoalSheet() {
@@ -422,6 +541,7 @@ export default {
   tabs: [
     { id: 'today', label: 'Today', icon: I.today },
     { id: 'ex', label: 'Exercise', icon: I.ex },
+    { id: 'health', label: 'Health', icon: I.heart },
     { id: 'tasks', label: 'Tasks', icon: I.tasks },
     { id: 'progress', label: 'Progress', icon: I.progress },
   ],
@@ -432,18 +552,50 @@ export default {
     ctx = c;
     const d = ctx.store.get('data');
     S = d && Array.isArray(d.tasks) && d.log ? d : blank();
-    S.ex ||= {}; S.swap ||= {}; S.todos ||= []; S.waterGoal ||= 8; if (!Array.isArray(S.week) || S.week.length !== 7) S.week = [...DEFAULT_WEEK];
+    S.ex ||= {}; S.swap ||= {}; S.todos ||= []; S.waterGoal ||= 8; S.sleepGoal ||= 8; S.stepGoal ||= 8000; S.wkGoal ||= 3; if (!Array.isArray(S.week) || S.week.length !== 7) S.week = [...DEFAULT_WEEK];
     for (const k of Object.keys(S.swap)) if (k < dateAdd(today(), -7)) delete S.swap[k]; // old day swaps
     closeDays();
   },
 
   render(view, el) {
     closeDays(); // the app may have stayed open past midnight
-    el.innerHTML = { today: vToday, ex: vEx, tasks: vTasks, progress: vProgress }[view]();
+    el.innerHTML = { today: vToday, ex: vEx, health: vHealth, tasks: vTasks, progress: vProgress }[view]();
+    if (view === 'health') bindDial(el);
     el.onclick = e => {
       const t = e.target, d = today();
       if (t.closest('[data-missok]')) { delete S.notice; save(); ctx.refresh(); return; }
       const fl = t.closest('[data-filter]'); if (fl) { ui.filter = fl.dataset.filter; ctx.refresh(); return; }
+      // health
+      if (t.closest('[data-hgoals]')) { hGoalsSheet(); return; }
+      const sl = t.closest('[data-sleep]'); if (sl) { setSleep((peek(d).sleep || sleepGoal()) + +sl.dataset.sleep); ctx.refresh(); return; }
+      const sp = t.closest('[data-steps]'); if (sp) { setSteps((peek(d).steps || 0) + +sp.dataset.steps, sp); return; }
+      if (t.closest('[data-stepreset]')) { const old = peek(d).steps, oldx = peek(d).sx; setSteps(0); ctx.toast('Steps reset', () => { const L = day(d); L.steps = old; if (oldx) L.sx = oldx; save(); ctx.refresh(); }); return; }
+      if (t.closest('[data-stepset]')) {
+        ctx.sheet.open(`<h3>Steps today</h3><form id="stF"><input class="fld" id="stN" type="number" inputmode="numeric" min="0" max="200000" value="${peek(d).steps || ''}" placeholder="e.g. 6400"><div class="acts"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Save</button></div></form>`, p => {
+          p.querySelector('#stN').focus();
+          p.querySelector('#stF').onsubmit = ev => { ev.preventDefault(); const v = +p.querySelector('#stN').value; ctx.sheet.close(); if (v >= 0) setSteps(v, document.querySelector('[data-stepset]')); };
+        });
+        return;
+      }
+      const ac = t.closest("[data-wact]"); if (ac) { ui.act = ac.dataset.wact; ctx.refresh(); return; }
+      const mn = t.closest('[data-min]'); if (mn) { ui.min = +mn.dataset.min; ctx.refresh(); return; }
+      if (t.closest('[data-logw]')) {
+        const before = levelOf(totalXP()), L = day(d), q = { id: uid(), act: ui.act, min: ui.min, at: Date.now() }, counted = !L.w;
+        (L.qw ||= []).push(q); promoteQuick(d); const perfect = counted && settle(d) === 'perfect';
+        save(); if (counted) popXP(t.closest('[data-logw]'), L.w.xp + (perfect ? BONUS : 0)); ctx.refresh();
+        celebrate(before, counted ? `${q.act} ${q.min} min · today’s workout done · +${L.w.xp} XP${perfect ? ` · Perfect day! +${BONUS} XP` : ''}` : `${q.act} ${q.min} min logged`);
+        return;
+      }
+      const dq = t.closest('[data-delq]');
+      if (dq) {
+        const [x, id] = dq.dataset.delq.split('|'), L = S.log[x]; if (!L?.qw) return;
+        const snap = JSON.stringify(L), i = L.qw.findIndex(q => q.id === id); if (i < 0) return;
+        L.qw.splice(i, 1); if (!L.qw.length) delete L.qw;
+        if (L.w?.type === 'quick' && L.w.ref === id) { delete L.w; promoteQuick(x); }
+        settle(x); save(); ctx.refresh();
+        ctx.toast('Workout removed', () => { S.log[x] = JSON.parse(snap); save(); ctx.refresh(); });
+        return;
+      }
       if (t.closest('[data-upcoming]')) { ui.upcoming = !ui.upcoming; ctx.refresh(); return; }
       const te = t.closest('[data-todoedit]'); if (te) { todoSheet(te.dataset.todoedit); return; }
       const td = t.closest('[data-todo]');
@@ -493,9 +645,9 @@ export default {
       }
       if (t.closest('[data-undo]')) {
         const L = day(d), w = L.w; if (!w) return;
-        if (w.type !== 'rest') { const tr = trackOf(w.type); tr.done = Math.max(0, tr.done - 1); }
-        delete L.w; settle(d); save(); ctx.refresh();
-        ctx.toast('Workout removed for today', () => { day(d).w = w; if (w.type !== 'rest') trackOf(w.type).done++; settle(d); save(); ctx.refresh(); });
+        if (PROGRAM[w.type]) { const tr = trackOf(w.type); tr.done = Math.max(0, tr.done - 1); }
+        delete L.w; promoteQuick(d); settle(d); save(); ctx.refresh();
+        ctx.toast('Workout removed for today', () => { day(d).w = w; if (PROGRAM[w.type]) trackOf(w.type).done++; settle(d); save(); ctx.refresh(); });
         return;
       }
       const tr = t.closest('[data-track]'); if (tr) { stageSheet(tr.dataset.track); return; }

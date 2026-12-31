@@ -5,7 +5,7 @@ import { $, esc, toast, sheet, today, initials } from './ui.js';
 import * as cloud from './cloud.js';
 import * as sync from './sync.js';
 
-const VERSION = '2.17.0';
+const VERSION = '2.18.0';
 const main = $('#main'), tabsEl = $('#tabs'), drawer = $('#drawer');
 const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
