@@ -13,6 +13,10 @@ const I = {
   next: svg('<path d="M9 6l6 6-6 6"/>'),
   team: svg('<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.2c2.8.3 5 2.7 5 5.8"/>'),
 };
+// Savings jar: money put in is an expense in the special category 'jar' (so it comes out of this month's
+// left to spend); money taken out is money in with category 'jarout'. The jar's balance is ins minus outs.
+const JAR_IN = 'jar', JAR_OUT = 'jarout';
+const isJar = e => e.cat === JAR_IN || e.cat === JAR_OUT;
 const FTYPES = ['EMI', 'Loan', 'Rent', 'Insurance', 'Bills', 'Subscription', 'Other'];
 const DCATS = ['Food & dining', 'Groceries', 'Transport', 'Shopping', 'Bills & utilities', 'Health', 'Entertainment', 'Travel', 'Personal care', 'Other'];
 const OLD_KEY = 'spare.v1'; // the standalone Spare app's localStorage key (same github.io origin)
@@ -71,7 +75,7 @@ function freezePast() {
 const sum = a => a.reduce((s, x) => s + (+x.amt || 0), 0);
 const fixedFor = k => (k < curYM() && S.months[k]?.fixed) || S.fixed;
 const expFor = k => S.exp.filter(e => e.date.startsWith(k));
-const catName = id => (S.cats.find(c => c.id === id) || S.inCats?.find(c => c.id === id) || { name: 'Other' }).name;
+const catName = id => id === JAR_IN ? 'Savings jar' : id === JAR_OUT ? 'From savings jar' : (S.cats.find(c => c.id === id) || S.inCats?.find(c => c.id === id) || { name: 'Other' }).name;
 const outFor = k => expFor(k).filter(e => !isIn(e));
 const inFor = k => expFor(k).filter(isIn);
 
@@ -94,6 +98,90 @@ function stats(k) {
   return { income, fixed, spent, gained, spare: income + gained - fixed, saved: income + gained - fixed - spent };
 }
 function months() { const cm = curYM(), ks = Object.keys(S.months).filter(k => k <= cm && (S.months[k].income || expFor(k).length)); if (!ks.includes(cm)) ks.push(cm); return ks.sort().slice(-12); }
+
+// ---------- savings jar ----------
+const jarBal = () => S.exp.reduce((a, e) => a + (e.cat === JAR_IN ? e.amt : e.cat === JAR_OUT ? -e.amt : 0), 0);
+function jarSVG(f) {
+  // a glass jar that fills with coins up to f (0–1)
+  const top = 30 + 74 * (1 - Math.min(1, f)), coins = [];
+  for (let y = 100; y > top; y -= 9) for (let x = 0; x < 5; x++) { const cx = 30 + x * 11 + (Math.round(y / 9) % 2) * 5.5; if (cx < 84) coins.push(`<ellipse cx="${cx}" cy="${y}" rx="6" ry="3.4"/>`); }
+  return `<svg class="sp-jar" viewBox="0 0 110 120" aria-hidden="true"><defs><clipPath id="spJc"><path d="M24 26h62v76a10 10 0 0 1-10 10H34a10 10 0 0 1-10-10z"/></clipPath></defs>
+    <g clip-path="url(#spJc)"><rect x="0" y="${top}" width="110" height="120" class="sp-jfill"/><g class="sp-coins">${coins.join('')}</g></g>
+    <path d="M24 26h62v76a10 10 0 0 1-10 10H34a10 10 0 0 1-10-10z" class="sp-jglass"/><rect x="30" y="14" width="50" height="12" rx="4" class="sp-jlid"/><path d="M32 40v52" class="sp-jshine"/></svg>`;
+}
+function jarCard() {
+  const bal = jarBal(), goal = S.jar?.goal || 0, f = goal ? bal / goal : Math.min(1, bal / 10000);
+  return `<button class="sp-jarcard" data-do="jar">${jarSVG(f)}<span class="t"><small>${esc(S.jar?.name || 'Savings jar')}</small><b class="num">${money(bal)}</b><small>${goal ? `${Math.round(Math.min(1, bal / goal) * 100)}% of ${money(goal)}${bal >= goal ? ' · goal reached 🎉' : ''}` : 'Tap to add money or set a goal'}</small></span></button>`;
+}
+function jarSheet() {
+  const bal = jarBal(), hist = S.exp.filter(isJar).sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
+  ctx.sheet.open(`<h3>${esc(S.jar?.name || 'Savings jar')}</h3>
+    <div class="sp-jarhd">${jarSVG(S.jar?.goal ? bal / S.jar.goal : Math.min(1, bal / 10000))}<div><b class="num">${money(bal)}</b><small>${S.jar?.goal ? 'of ' + money(S.jar.goal) : 'No goal yet'}</small></div></div>
+    <p class="note" style="margin:8px 0 0">Money you add comes out of this month’s left to spend. Taking money out adds it back.</p>
+    <div class="chips sp-jq">${[100, 500, 1000, 5000].map(n => `<button type="button" class="chip" data-jq="${n}">+ ${money(n)}</button>`).join('')}</div>
+    <form id="jF" class="two" style="margin-top:10px"><input class="fld" id="jA" inputmode="decimal" placeholder="Other amount"><div class="sp-jbtns"><button class="btn" data-jdir="in">Add</button><button type="button" class="btn ghost" data-jdir="out" ${bal > 0 ? '' : 'disabled'}>Take out</button></div></form>
+    <span class="lbl" style="margin-top:16px">Goal and name</span>
+    <form id="jG" class="two"><input class="fld" id="jGoal" inputmode="decimal" placeholder="Goal, e.g. 50000" value="${S.jar?.goal || ''}"><input class="fld" id="jName" maxlength="30" placeholder="Savings jar" value="${esc(S.jar?.name || '')}"></form>
+    <button class="btn ghost wide" id="jGs" style="margin-top:8px">Save goal</button>
+    ${hist.length ? `<span class="lbl" style="margin-top:16px">History</span><div class="list" style="margin:0">${hist.slice(0, 30).map(e => `<button class="item" data-jx="${esc(e.id)}"><span class="t"><b>${e.cat === JAR_IN ? 'Added' : 'Taken out'}</b><small>${esc(dayLabel(e.date))}${e.note && !/savings jar/i.test(e.note) ? ' · ' + esc(e.note) : ''}</small></span><span class="a num${e.cat === JAR_IN ? ' sp-in' : ''}">${e.cat === JAR_IN ? '+' : '−'}${money(e.amt)}</span></button>`).join('')}</div>` : ''}`, p => {
+    const move = (amt, dir) => {
+      if (!amt || amt <= 0) return ctx.toast('Enter an amount');
+      if (dir === 'out' && amt > jarBal()) return ctx.toast('The jar only has ' + money(jarBal()));
+      const b = snap(), id = uid(), date = today(), before = jarBal();
+      S.exp.push({ id, date, amt, cat: dir === 'in' ? JAR_IN : JAR_OUT, ...(dir === 'out' ? { type: 'in' } : {}), note: dir === 'in' ? 'Into savings jar' : 'From savings jar', ts: Date.now() });
+      freezePast(); ctx.sheet.close();
+      const hit = S.jar?.goal && before < S.jar.goal && jarBal() >= S.jar.goal;
+      commit(hit ? `Goal reached! ${money(jarBal())} in the jar 🎉` : (dir === 'in' ? `${money(amt)} into the jar` : `${money(amt)} taken out`), b);
+      ctx.sound?.(dir === 'in' ? 'coin' : 'tick');
+    };
+    p.onclick = ev => {
+      const q = ev.target.closest('[data-jq]'); if (q) { move(+q.dataset.jq, 'in'); return; }
+      const d = ev.target.closest('[data-jdir="out"]'); if (d) { move(num(p.querySelector('#jA').value), 'out'); return; }
+      const x = ev.target.closest('[data-jx]'); if (x) { const e = S.exp.find(v => v.id === x.dataset.jx); ctx.sheet.confirm('Remove this entry?', `${e.cat === JAR_IN ? 'Added' : 'Taken out'} ${money(e.amt)} on ${dayLabel(e.date)}. The month’s totals change back.`, 'Remove', () => { const b = snap(); S.exp = S.exp.filter(v => v.id !== e.id); commit('Removed', b); }); return; }
+      if (ev.target.closest('#jGs')) { const g = num(p.querySelector('#jGoal').value); S.jar = { ...(S.jar || {}), goal: g > 0 ? Math.round(g) : 0, name: p.querySelector('#jName').value.trim() }; ctx.sheet.close(); commit('Jar saved'); }
+    };
+    p.querySelector('#jF').onsubmit = ev => { ev.preventDefault(); move(num(p.querySelector('#jA').value), 'in'); };
+  });
+}
+
+// ---------- budgets ----------
+// A monthly limit per expense category (optional). Same limit every month.
+function budgetRows(k) {
+  const by = {}; for (const e of outFor(k)) if (!isJar(e)) by[e.cat] = (by[e.cat] || 0) + e.amt;
+  return Object.entries(S.budgets || {}).filter(([c, v]) => v > 0 && S.cats.some(x => x.id === c)).map(([c, lim]) => ({ c, lim, spent: by[c] || 0 })).sort((a, b) => b.spent / b.lim - a.spent / a.lim);
+}
+function budgetSection(k) {
+  const rows = budgetRows(k);
+  if (!rows.length) return `<div class="sec yr-sechd sp-sechd"><div><h2>Budgets</h2><p class="sub">Set a monthly limit for categories like food or shopping.</p></div><button class="lnk" data-do="budgets">Set budgets</button></div>`;
+  const over = rows.filter(r => r.spent > r.lim).length;
+  return `<div class="sec sp-sechd"><div><h2>Budgets</h2><p class="sub">${over ? `${over} over budget` : 'All within budget'}</p></div><button class="lnk" data-do="budgets">Edit</button></div>
+    <div class="list">${rows.map(r => { const p = r.spent / r.lim; return `<div class="sp-cbar sp-bud${p > 1 ? ' over' : p > 0.85 ? ' near' : ''}"><div><span>${esc(catName(r.c))}</span><span class="num">${money(r.spent)} <small>/ ${money(r.lim)}</small></span></div><i style="width:${Math.min(100, p * 100)}%"></i>${p > 1 ? `<small class="sp-bover">Over by ${money(r.spent - r.lim)}</small>` : ''}</div>`; }).join('')}</div>`;
+}
+function budgetSheet() {
+  ctx.sheet.open(`<h3>Monthly budgets</h3><p class="sub">Leave a category empty for no limit. The same limits apply every month.</p>
+    <form id="bF">${S.cats.map(c => `<label class="sp-brow"><span>${esc(c.name)}</span><span class="sp-money"><span>₹</span><input inputmode="decimal" data-b="${esc(c.id)}" value="${S.budgets?.[c.id] || ''}" placeholder="—"></span></label>`).join('')}
+    <div class="acts"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Save budgets</button></div></form>`, p => {
+    p.querySelector('#bF').onsubmit = ev => {
+      ev.preventDefault(); const b = snap(); S.budgets = {};
+      p.querySelectorAll('[data-b]').forEach(i => { const v = num(i.value); if (v > 0) S.budgets[i.dataset.b] = Math.round(v); });
+      ctx.sheet.close(); commit('Budgets saved', b);
+    };
+  });
+}
+
+// ---------- no-spend days ----------
+// A day with no expenses (money put in the savings jar doesn't count as spending). Only days up to today count.
+function noSpend(k) {
+  const t = today(), n = daysIn(k), spent = new Set(outFor(k).filter(e => !isJar(e)).map(e => e.date)), days = [];
+  for (let i = 1; i <= n; i++) { const d = `${k}-${pad(i)}`; days.push({ d, i, fut: d > t, ok: d <= t && !spent.has(d), today: d === t }); }
+  return days;
+}
+function noSpendSection(k) {
+  if (k > curYM()) return '';
+  const days = noSpend(k), cnt = days.filter(x => x.ok).length, first = (new Date(k + '-01T00:00').getDay() + 6) % 7;
+  return `<div class="sec"><h2>No-spend days</h2><p class="sub">${cnt ? `${cnt} day${cnt > 1 ? 's' : ''} this month without spending` : 'Days you spend nothing get a leaf'}</p></div>
+    <div class="sp-ns">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(w => `<span class="w">${w}</span>`).join('')}${'<span></span>'.repeat(first)}${days.map(x => `<span class="${x.ok ? 'ok' : ''}${x.fut ? ' fut' : ''}${x.today ? ' today' : ''}">${x.ok ? '🌿' : x.i}</span>`).join('')}</div>`;
+}
 
 function readOld() { try { const r = localStorage.getItem(OLD_KEY); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
 function normalize(d) {
@@ -177,6 +265,9 @@ function vMonth() {
     ${S.sample ? '<div class="banner"><span>You’re looking at sample data.</span><button class="lnk" data-do="fresh">Clear it and start fresh</button></div>' : ''}
     ${S.fresh && !S.fixed.length && !S.exp.length ? '<div class="banner"><span>New here? Start by listing your fixed costs like EMIs and rent.</span><button class="lnk" data-go="fixed">Add fixed costs</button></div>' : ''}
     <div class="rows">${rows}</div>
+    ${ym <= curYM() ? `<div class="pad sp-jarwrap">${jarCard()}</div>` : ''}
+    ${budgetSection(ym)}
+    ${noSpendSection(ym)}
     <div class="sec"><h2>Recent</h2></div>
     <div class="list">${expRows([...ex].sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts).slice(0, 6))}</div>
     ${ex.length > 6 ? `<div class="pad"><button class="lnk" data-go="add">See all ${ex.length} entries</button></div>` : ''}`;
@@ -240,7 +331,7 @@ function vInsights() {
     <div class="sp-kpis"><div><small>Total saved</small><b class="num${tot < 0 ? ' neg' : ''}">${done.length ? kmoney(tot) : '—'}</b></div><div><small>Avg a month</small><b class="num">${done.length ? kmoney(tot / done.length) : '—'}</b></div><div><small>Best month</small><b class="num">${done.length ? esc(ymLabel(done[bi], 1)) + ' ' + kmoney(sv[bi]) : '—'}</b></div></div>
     <div class="pad"><svg class="sp-chart" id="spChart" role="img" aria-label="Money saved each month"></svg></div>
     <div class="sec"><h2>Where it went in ${esc(ymLabel(ym, 1))}</h2><p class="sub">${money(s.spent)} on expenses${s.fixed ? ', plus ' + money(s.fixed) + ' in fixed costs' : ''}</p></div>
-    <div class="list">${rows.map(([c, v]) => `<div class="sp-cbar"><div><span>${esc(catName(c))}</span><span class="num">${money(v)} <small>${Math.round(v / (s.spent || 1) * 100)}%</small></span></div><i style="width:${Math.max(1, v / mx * 100)}%"></i></div>`).join('') || `<div class="empty" style="margin:8px 0">Nothing spent in ${esc(ymLabel(ym))} yet.</div>`}</div>
+    <div class="list">${rows.map(([c, v]) => { const lim = S.budgets?.[c]; return `<div class="sp-cbar${lim && v > lim ? ' sp-bud over' : ''}"><div><span>${esc(catName(c))}</span><span class="num">${money(v)} <small>${lim ? 'of ' + money(lim) + ' budget' : Math.round(v / (s.spent || 1) * 100) + '%'}</small></span></div><i style="width:${Math.max(1, v / mx * 100)}%"></i></div>`; }).join('') || `<div class="empty" style="margin:8px 0">Nothing spent in ${esc(ymLabel(ym))} yet.</div>`}</div>
     <div class="sec"><h2>Month by month</h2></div>
     <div class="pad"><table class="sp-tbl num"><thead><tr><th>Month</th><th>Income</th><th>Out</th><th>Saved</th></tr></thead><tbody>${[...ms].reverse().map(k => { const t = stats(k); return `<tr><td>${esc(ymLabel(k, 1) + " '" + k.slice(2, 4))}</td><td>${kmoney(t.income)}</td><td>${kmoney(t.fixed + t.spent)}</td><td class="${t.saved < 0 ? 'neg' : ''}">${kmoney(t.saved)}${k === curYM() ? '*' : ''}</td></tr>`; }).join('')}</tbody></table>
     <p class="note" style="margin:8px 0">* this month so far</p></div>`;
@@ -329,6 +420,7 @@ function fixedSheet(f) {
   });
 }
 function expSheet(e) {
+  if (isJar(e)) return jarSheet();
   const opts = (mode, cur) => listFor(mode).map(c => `<option value="${esc(c.id)}"${c.id === cur ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
   let mode = isIn(e) ? 'in' : 'out';
   ctx.sheet.open(`<h3>Edit entry</h3><form id="eF"><div class="sp-seg" role="group" aria-label="Type"><button type="button" data-et="out" aria-pressed="${mode === 'out'}">Expense</button><button type="button" data-et="in" aria-pressed="${mode === 'in'}">Money in</button></div>
@@ -422,6 +514,8 @@ function bind(el) {
     }
     else if (x.dataset.do === 'newFixed') fixedSheet(null);
     else if (x.dataset.do === 'shareLeft') shareLeftSheet();
+    else if (x.dataset.do === 'jar') jarSheet();
+    else if (x.dataset.do === 'budgets') budgetSheet();
     else if (x.dataset.do === 'addIncome') { addMode = 'in'; selInCat = incomeCatId(); selVis = 'private'; keepMode = true; ctx.go('#/spare/add'); }
     else if (x.dataset.do === 'fresh') { const b = snap(); unshareAll(); S = blank(); S.fresh = true; commit('Cleared · add your fixed costs to begin', b); ctx.go('#/spare/fixed'); }
   };
