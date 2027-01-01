@@ -54,7 +54,18 @@ function syncShared() {
   if (S.shareLeft) for (const k of months()) want['summary:' + k] = { left: Math.round(stats(k).saved) };
   for (const [k, d] of Object.entries(want)) { const sig = JSON.stringify(d); if (S.synced[k] !== sig) { const [kind, id] = k.split(':'); ctx.cloud.putItem('spare', kind, id, d); S.synced[k] = sig; } }
   for (const k of Object.keys(S.synced)) if (!want[k]) { const [kind, id] = k.split(':'); ctx.cloud.removeItem('spare', kind, id); delete S.synced[k]; }
+  // Clean up copies of mine that the team still has but this phone no longer knows about (left behind when
+  // Spare's data was lost, restored or re-entered with new ids). Only once this phone is in step with the
+  // online save, so a phone that is still restoring never removes anything real.
+  if (ctx.inStep?.() !== false) {
+    const me = ctx.cloud.state.user?.uid;
+    for (const i of ctx.cloud.items('spare')) {
+      const k = i.kind + ':' + i.id;
+      if (i.by === me && !want[k] && !removing.has(i._id)) { removing.add(i._id); ctx.cloud.removeItem('spare', i.kind, i.id)?.finally?.(() => setTimeout(() => removing.delete(i._id), 5000)); delete S.synced[k]; }
+    }
+  }
 }
+const removing = new Set();
 // Before replacing all Spare data (sample, erase, import), take my shared items out of the team.
 function unshareAll() { if (!shareOn()) return; for (const k of Object.keys(S.synced || {})) { const [kind, id] = k.split(':'); ctx.cloud.removeItem('spare', kind, id); } S.synced = {}; }
 const teamName = () => ctx.cloud.state.team?.name || 'team';
@@ -339,6 +350,7 @@ function vInsights() {
 
 function vTeam() {
   const c = ctx.cloud.state, head = `<div class="sp-strip">${mnav()}</div>`;
+  if (c.team && shareOn()) syncShared();
   if (!c.configured) return head + `<div class="empty">Sharing isn’t switched on in this version of Life Bot yet.</div>`;
   if (!c.user || !c.team) return head + `<section class="sp-hero"><p>Team</p><div class="big small">Spend together, see it together</div><p>Create a team, invite family or flatmates, and mark expenses as Shared. Everyone sees the combined view here.</p></section>
     <div class="pad" style="margin-top:16px"><button class="btn wide" data-goto="#/settings">${c.loading ? 'Loading…' : c.user ? 'Create or join a team' : 'Sign in to get started'}</button></div>
@@ -570,6 +582,13 @@ export default {
         if (ctx.route.app === 'spare' && (lastView === 'team' || lastView === 'month') && !ctx.sheet.isOpen) ctx.refresh();
       });
     }
+  },
+
+  // Called when Spare is in step with its online save: tidy up what's shared with the team.
+  onSynced() {
+    if (!S || !shareOn()) return;
+    const before = JSON.stringify(S.synced || {}); syncShared();
+    if (JSON.stringify(S.synced || {}) !== before) ctx.store.set('data', S);
   },
 
   actions: () => [{ id: 'sp-settings', label: 'Spare settings', icon: I.gear, onClick: settingsSheet }],

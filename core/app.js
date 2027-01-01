@@ -7,7 +7,7 @@ import * as sync from './sync.js';
 import { pondInto } from './pond.js';
 import { play } from './sound.js';
 
-const VERSION = '2.24.0';
+const VERSION = '2.25.0';
 const main = $('#main'), tabsEl = $('#tabs'), drawer = $('#drawer');
 const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -37,6 +37,8 @@ function ctxFor(app) {
     get route() { return route; },
     app: id => apps.find(a => a.id === id), // read another app's helpers (e.g. Year reads Quest's days)
     sound: name => { if (prof().sounds) play(name); }, // small effects, only when turned on in Settings
+    // True when this app's data is in step with its online save (or it isn't saved online / you're signed out).
+    inStep: () => !sync.covers(app) || !cloud.state.user || sync.info[app.id]?.state === 'saved',
   });
   return ctxs.get(app.id);
 }
@@ -460,6 +462,7 @@ async function boot() {
     if (!sheet.isOpen && (route.app === a.id || !route.app)) render(true);
     if (wasRestored) toast(a.name + ' data brought back from your Google account');
   });
+  sync.onStatus(() => { for (const a of apps) if (sync.info[a.id]?.state === 'saved') a.onSynced?.(); });
   sync.onStatus(() => { if (route.app === 'settings' && !sheet.isOpen) { const el = $('#saveSet'); if (el) el.outerHTML = saveStatusHTML(); } });
   addEventListener('hashchange', () => render());
   // invite links look like ...?join=CODE
